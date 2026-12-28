@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>&#9729;&#65039;&#127783;&#65039;&#127752;</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="game-root">
+    <canvas id="webgl-canvas"></canvas>
+
+    <!-- 非言語ピクトメーター（文字・数字ゼロ：水滴3段階と住民のニコニコ／プンプンアイコンのみ） -->
+    <div id="pictorial-meter" aria-hidden="true">
+      <svg id="drop-pip-0" class="drop-pip filled" viewBox="0 0 24 30">
+        <path d="M12 2 C12 2 3 13 3 19.5 A9 9 0 0 0 21 19.5 C21 13 12 2 12 2 Z" fill="#dff6ff" stroke="#ffffff" stroke-width="1.6"/>
+      </svg>
+      <svg id="drop-pip-1" class="drop-pip" viewBox="0 0 24 30">
+        <path d="M12 2 C12 2 3 13 3 19.5 A9 9 0 0 0 21 19.5 C21 13 12 2 12 2 Z" fill="#77ccff" stroke="#ffffff" stroke-width="1.6"/>
+      </svg>
+      <svg id="drop-pip-2" class="drop-pip" viewBox="0 0 24 30">
+        <path d="M12 2 C12 2 3 13 3 19.5 A9 9 0 0 0 21 19.5 C21 13 12 2 12 2 Z" fill="#647899" stroke="#ffe169" stroke-width="1.8"/>
+        <path d="M13.5 9 L9 16.5 L12.5 16.5 L10.5 23.5 L16 15 L12.5 15 Z" fill="#ffe45e"/>
+      </svg>
+
+      <div class="mood-divider"></div>
+
+      <svg id="face-pip-happy" class="face-pip" viewBox="0 0 32 32">
+        <circle cx="16" cy="16" r="13.5" fill="#ffd966" stroke="#ffffff" stroke-width="1.8"/>
+        <path d="M9.5 13.5 Q11.8 10.2 14 13.5" fill="none" stroke="#3a2818" stroke-width="2.3" stroke-linecap="round"/>
+        <path d="M18 13.5 Q20.2 10.2 22.5 13.5" fill="none" stroke="#3a2818" stroke-width="2.3" stroke-linecap="round"/>
+        <path d="M10.5 19 Q16 24.5 21.5 19" fill="none" stroke="#d9483b" stroke-width="2.4" stroke-linecap="round"/>
+      </svg>
+
+      <svg id="face-pip-angry" class="face-pip" viewBox="0 0 32 32">
+        <circle cx="16" cy="16" r="13.5" fill="#ff9e8a" stroke="#ffffff" stroke-width="1.8"/>
+        <line x1="8.8" y1="10.5" x2="13.8" y2="12.8" stroke="#3a2018" stroke-width="2.3" stroke-linecap="round"/>
+        <line x1="23.2" y1="10.5" x2="18.2" y2="12.8" stroke="#3a2018" stroke-width="2.3" stroke-linecap="round"/>
+        <circle cx="11.5" cy="14.8" r="1.8" fill="#3a2018"/>
+        <circle cx="20.5" cy="14.8" r="1.8" fill="#3a2018"/>
+        <path d="M11 22.2 Q16 18.2 21 22.2" fill="none" stroke="#3a2018" stroke-width="2.3" stroke-linecap="round"/>
+      </svg>
+    </div>
+
+    <!-- 右上アイコンボタン（文字ラベル一切なし：最初からやり直し・音ON/OFF） -->
+    <div id="icon-hud">
+      <button id="btn-reset" class="icon-btn" type="button">
+        <svg viewBox="0 0 28 28">
+          <path d="M22 14 A8 8 0 1 1 19.3 8.1" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+          <polygon points="21.5,4.2 22.8,10.6 16.5,9.5" fill="#ffffff"/>
+        </svg>
+      </button>
+      <button id="btn-mute" class="icon-btn" type="button">
+        <svg id="icon-sound-on" viewBox="0 0 28 28">
+          <path d="M5 11 L10 11 L15.5 6.5 L15.5 21.5 L10 17 L5 17 Z" fill="#ffffff"/>
+          <path d="M19 10.2 Q22.2 14 19 17.8" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+          <path d="M21.8 7.5 Q26.6 14 21.8 20.5" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>
+        <svg id="icon-sound-off" viewBox="0 0 28 28" style="display:none;">
+          <path d="M5 11 L10 11 L15.5 6.5 L15.5 21.5 L10 17 L5 17 Z" fill="#ffffff"/>
+          <line x1="18.8" y1="10.5" x2="24.2" y2="17.5" stroke="#ff9aa2" stroke-width="2.6" stroke-linecap="round"/>
+          <line x1="24.2" y1="10.5" x2="18.8" y2="17.5" stroke="#ff9aa2" stroke-width="2.6" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+
+    <div id="touch-ripple-layer"></div>
+  </div>
+
+  <!-- Three.js r128 本体（RoomEnvironment および RoundedBoxGeometry は js/textures.js で互換統合） -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+  <!-- モジュール構成：Zig comptime法ベイク → PBRテクスチャ → WebAudio → 3Dワールド → メインエンジン -->
+  <script src="js/town_bake.js"></script>
+  <script src="js/textures.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/world.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>
