@@ -1,0 +1,220 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #1c1613;
+  touch-action: none;
+}
+
+#game-container {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  touch-action: none;
+}
+
+#webgl-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+
+#webgl-canvas:active {
+  cursor: grabbing;
+}
+
+/* Wordless, numberless pictorial HUD (SVG icons only) */
+#hud-bar {
+  position: fixed;
+  top: 14px;
+  left: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+  z-index: 20;
+}
+
+#stage-pictograms {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(34, 24, 18, 0.58);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 2px solid rgba(255, 232, 192, 0.35);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+.stage-pip {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.12);
+  opacity: 0.45;
+  transform: scale(0.9);
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.35s ease, background 0.35s ease;
+}
+
+.stage-pip.active {
+  opacity: 1;
+  transform: scale(1.12);
+  background: rgba(255, 206, 96, 0.38);
+  box-shadow: 0 0 14px rgba(255, 204, 88, 0.65);
+}
+
+.stage-pip.done {
+  opacity: 0.9;
+  transform: scale(0.98);
+  background: rgba(132, 228, 146, 0.32);
+}
+
+.stage-pip svg {
+  width: 22px;
+  height: 22px;
+}
+
+#order-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+}
+
+.order-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: rgba(255, 244, 222, 0.24);
+  border: 1.5px solid rgba(255, 244, 222, 0.5);
+  transition: transform 0.3s ease, background 0.3s ease;
+}
+
+.order-dot.filled-earnest {
+  background: #ff85a2;
+  border-color: #fff2f6;
+  transform: scale(1.18);
+}
+
+.order-dot.filled-wacky {
+  background: linear-gradient(135deg, #ff6b35, #ffcf33, #4ce0b3, #7b68ee);
+  border-color: #ffffff;
+  transform: scale(1.22);
+}
+
+#hud-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.icon-btn {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 238, 205, 0.55);
+  background: rgba(42, 29, 21, 0.68);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.32);
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), background 0.2s ease;
+  touch-action: manipulation;
+}
+
+.icon-btn:hover {
+  background: rgba(68, 48, 34, 0.85);
+  transform: scale(1.06);
+}
+
+.icon-btn:active {
+  transform: scale(0.92);
+}
+
+.icon-btn svg {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: #fff5e4;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-btn.muted svg .wave-path {
+  display: none;
+}
+
+.icon-btn:not(.muted) svg .mute-slash {
+  display: none;
+}
+
+/* Wordless Replay Fab shown prominently on Finale Easel */
+#finale-replay-wrap {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%) scale(0);
+  pointer-events: none;
+  opacity: 0;
+  transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.35s ease;
+  z-index: 25;
+}
+
+#finale-replay-wrap.visible {
+  transform: translateX(-50%) scale(1);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+#btn-finale-replay {
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  border: 3.5px solid #fff3c4;
+  background: radial-gradient(circle at 35% 30%, #ffb347, #e85d2a);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), 0 0 24px rgba(255, 196, 82, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  animation: pulseReplay 1.8s ease-in-out infinite;
+}
+
+#btn-finale-replay svg {
+  width: 38px;
+  height: 38px;
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@keyframes pulseReplay {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.09); }
+}
