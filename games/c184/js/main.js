@@ -1,19 +1,21 @@
 /* global THREE, CaveTextures, FireflySimulation, CaveAudio, CaveWorld */
 /**
  * js/main.js
- * Core True-3D Engine, Interactive State Machine, Cross-Entity Propagation & Verification Suite
+ * v2 Visual Overhaul — Core True-3D Engine, High-Dynamic-Range Cavern Lighting, Real-Time Lantern
+ * Drop Shadows, Puddle Light Reflections, Full Character Kinematics, FSM & Verification Suite
  */
 (function (global) {
   'use strict';
 
-  // Exact 6-tier lantern brightness & light radius progression from 核の指示文 (max 36 fireflies)
+  // Calibrated 6-tier inverse-square (decay = 2.0) lantern progression (max 36 fireflies)
+  // Gameplay reveal radii (`minFireflies`, `radius`) remain 100% identical to v1!
   const LANTERN_TIERS = [
-    { minFireflies: 2,  radius: 1.8, lightDist: 9.2,  intensity: 6.2 },
-    { minFireflies: 8,  radius: 2.8, lightDist: 12.5, intensity: 7.8 },
-    { minFireflies: 16, radius: 4.0, lightDist: 16.0, intensity: 9.5 },
-    { minFireflies: 24, radius: 5.4, lightDist: 19.8, intensity: 11.2 },
-    { minFireflies: 30, radius: 6.8, lightDist: 23.5, intensity: 13.0 },
-    { minFireflies: 36, radius: 8.2, lightDist: 27.5, intensity: 14.8 }
+    { minFireflies: 2,  radius: 1.8, lightDist: 10.5, intensity: 7.6 },
+    { minFireflies: 8,  radius: 2.8, lightDist: 14.0, intensity: 10.0 },
+    { minFireflies: 16, radius: 4.0, lightDist: 17.8, intensity: 12.6 },
+    { minFireflies: 24, radius: 5.4, lightDist: 21.5, intensity: 15.4 },
+    { minFireflies: 30, radius: 6.8, lightDist: 25.2, intensity: 18.4 },
+    { minFireflies: 36, radius: 8.2, lightDist: 29.0, intensity: 21.8 }
   ];
 
   function computeLanternTier(fireflyCount) {
@@ -59,7 +61,7 @@
       creatureStates: new Array(6).fill('SHADOW_MYSTERY'),
       creatureExposure: new Array(6).fill(0),
       creatureSneakCounted: new Array(6).fill(false),
-      friendsOrder: [], // Ordered list of joined creature IDs (procession!)
+      friendsOrder: [],
       lightLoverFriends: 0,
       shyFriends: 0,
       startledSealedCount: 0,
@@ -81,13 +83,12 @@
       },
 
       // Terminal State ID:
-      // null (in progress) | 'STATE_OVERLOAD_SHUTTER_BLOCKED' | 'STATE_SOLAR_GOLD_CROWN' | 'STATE_MOON_SILENT_AURORA' | 'STATE_RAINBOW_PARADE_FINALE'
+      // null | 'STATE_OVERLOAD_SHUTTER_BLOCKED' | 'STATE_SOLAR_GOLD_CROWN' | 'STATE_MOON_SILENT_AURORA' | 'STATE_RAINBOW_PARADE_FINALE'
       terminalStateId: null,
       grandCrystalHarmonicIdx: 0
     };
   }
 
-  // Static layout metadata matching world.js coordinates for deterministic cross-entity checks
   const CRACK_COORDS = [
     [-3.9, 4.2], [4.1, 0.2], [-4.2, -4.8], [4.3, -9.6], [-4.0, -14.8], [4.4, -18.0],
     [-3.8, -31.2], [3.9, -36.6], [-4.1, -42.4], [4.0, -48.2], [-3.9, -54.0], [4.1, -59.8],
@@ -118,10 +119,18 @@
     { id: 5, stage: 3, trait: 'LIGHT_SHY',   x: -2.8, z: -82.4 }
   ];
 
-  // Input Action #1: Tap Crack (evaluates tap world coordinates against forgiving hitRadius = 2.6m)
+  const GATE_META = [
+    { x: -1.7, z: -18.2, hue: 78 },
+    { x: 2.3,  z: -18.2, hue: 196 },
+    { x: -2.4, z: -56.5, hue: 78 },
+    { x: 2.4,  z: -56.5, hue: 196 },
+    { x: -1.6, z: -86.0, hue: 78 },
+    { x: -3.9, z: -86.0, hue: 196 }
+  ];
+
   function applyCrackTapInput(state, tapX, tapZ) {
     let bestIdx = -1;
-    let bestDist = 3.2; // Generous 2.2x+ child-friendly radius
+    let bestDist = 3.2;
     for (let i = 0; i < CRACK_COORDS.length; i++) {
       const d = Math.hypot(tapX - CRACK_COORDS[i][0], tapZ - CRACK_COORDS[i][1]);
       if (d <= bestDist) {
@@ -144,7 +153,6 @@
     return { hit: true, crackIndex: bestIdx, gainedNew: hadRemaining };
   }
 
-  // Input Action #2: Tap Gem
   function applyGemTapInput(state, gemIdx) {
     if (gemIdx < 0 || gemIdx >= 12) return false;
     if (state.gemStates[gemIdx] === 'COLLECTED') return false;
@@ -160,7 +168,6 @@
     return false;
   }
 
-  // Input Action #3: Tap Creature (befriend revealed light-lover OR gently wake un-startled shy sleeper in dim light)
   function applyCreatureTapInput(state, creatureIdx) {
     if (creatureIdx < 0 || creatureIdx >= 6) return { joined: false };
     const cState = state.creatureStates[creatureIdx];
@@ -178,7 +185,6 @@
       return { joined: true, species: creatureIdx };
     }
 
-    // Light-shy creature: can ONLY be befriended when approached closely in dim light (beam NOT blasting it!)
     if (cm.trait === 'LIGHT_SHY' && !state.beamActive && dist <= 5.2 && state.creatureExposure[creatureIdx] < 0.85) {
       state.creatureStates[creatureIdx] = 'FRIEND_JOINED';
       if (!state.creatureSneakCounted[creatureIdx]) {
@@ -194,12 +200,10 @@
     return { joined: false };
   }
 
-  // Multi-Step Cross-Entity Propagation Engine (要素A -> 要素B -> 要素C)
   function propagateCrossEntityRules(state, dt) {
     const ex = state.explorerPos.x;
     const ez = state.explorerPos.z;
 
-    // Stage progression tracking (3 stages across Z = +8 .. -106)
     if (ez > -26.5) {
       state.stage = 1;
       state.onRaft = false;
@@ -211,7 +215,6 @@
       state.onRaft = false;
     }
 
-    // Chain 1 Step 2: Lantern Radius & Dark-Lane Proximity -> Gem Reveal State
     for (let i = 0; i < 12; i++) {
       if (state.gemStates[i] === 'COLLECTED') continue;
       const gm = GEM_META[i];
@@ -222,7 +225,6 @@
       }
     }
 
-    // Chain 2: Lantern Drag Beam Vector (beamDirX, beamDirZ, beamPower) -> Shadow Creature Exposure -> Procession / Shutter Seal
     const beamReach = 5.5 + state.lanternRadius * 0.85;
     for (let i = 0; i < 6; i++) {
       const cState = state.creatureStates[i];
@@ -245,7 +247,6 @@
           if (cm.trait === 'LIGHT_LOVER' && state.creatureExposure[i] >= 0.65) {
             state.creatureStates[i] = 'REVEALED_HAPPY';
           } else if (cm.trait === 'LIGHT_SHY' && state.creatureExposure[i] >= 1.0) {
-            // Un-autocorrected constraint violation: over-illuminating shy sleeper seals its rock door / log gate!
             state.creatureStates[i] = 'STARTLED_SEALED';
             state.startledSealedCount++;
             if (i === 1) state.routes.stage1ShyTunnelSealed = true;
@@ -254,11 +255,9 @@
           }
         }
       } else if (dt > 0 && state.creatureExposure[i] > 0 && cState === 'SHADOW_MYSTERY') {
-        // Gentle cooldown only BEFORE reaching the sealed threshold
         state.creatureExposure[i] = Math.max(0, state.creatureExposure[i] - dt * 0.35);
       }
 
-      // Dark sneak detection: passing creature's Z coordinate without startling it and without active beam on it
       if (
         !state.creatureSneakCounted[i] &&
         ez < cm.z - 1.4 &&
@@ -274,43 +273,34 @@
       }
     }
 
-    // Chain 1 Step 3 & Chain 2 Step 3: Gate Crystal Resonance Charges -> Physical Bridge / Staircase / Floating Stone / Slope Actuation
     const distinctColors = state.gemsByColor.filter((n) => n > 0).length;
     const totalFriends = state.friendsOrder.length;
 
-    // Stage 1 Gates
     state.gateCharges[0] = Math.min(1, (state.creatureStates[0] === 'FRIEND_JOINED' ? 1.0 : 0) + state.fireflyCount / 10);
     state.gateCharges[1] = state.routes.stage1ShyTunnelSealed ? 0 : Math.min(1, 0.4 + state.sneakPassCount * 0.6);
     state.routes.stage1StoneBridgeOpen = state.gateCharges[0] >= 1.0;
 
-    // Stage 2 Waterway Gates
     state.gateCharges[2] = Math.min(1, (state.creatureStates[2] === 'FRIEND_JOINED' ? 1.0 : 0) + state.fireflyCount / 16);
     state.gateCharges[3] = state.routes.stage2ShyChannelSealed ? 0 : Math.min(1, 0.4 + state.sneakPassCount * 0.45);
     state.routes.stage2SolarWaterwayOpen = state.gateCharges[2] >= 1.0;
 
-    // Stage 3 Grand Chasm 3-Way Altar Routes (Mutually distinct conditions!)
-    // (A) Solar Staircase: strong firefly light (>=18) + >=2 light-loving friends + no multi-shy overload (startled <= 1)
     const solarReady = state.fireflyCount >= 18 && state.lightLoverFriends >= 2 && state.startledSealedCount <= 1;
     state.gateCharges[4] = state.startledSealedCount >= 2
       ? 0
       : Math.min(1, (state.fireflyCount / 18) * 0.5 + (state.lightLoverFriends / 2) * 0.5);
     state.routes.stage3SolarStairOpen = solarReady;
 
-    // (B) Moon-Shadow Floating Stone Bridge: zero startled creatures + >=2 quiet dark sneaks/shy friends + Owl curtain unsealed
     const moonReady = !state.routes.stage3OwlCurtainSealed && state.startledSealedCount === 0 && state.sneakPassCount >= 2;
     state.gateCharges[5] = (state.routes.stage3OwlCurtainSealed || state.startledSealedCount > 0)
       ? 0
       : Math.min(1, state.sneakPassCount / 2);
     state.routes.stage3MoonBridgeOpen = moonReady;
 
-    // (C) Rainbow Hidden Crystal Slope: >=5 total friends (requires both light & shy mastery!) + all 4 gem colors (>=8 gems) + >=24 fireflies
     const rainbowReady = totalFriends >= 5 && distinctColors === 4 && state.totalGems >= 8 && state.fireflyCount >= 24 && state.startledSealedCount === 0;
     state.routes.stage3RainbowSlopeOpen = rainbowReady;
 
-    // Evaluate Terminal / Blocked State at Stage 3 Grand Chasm & Altar
     if (ez <= -85.2 && !state.routes.stage3SolarStairOpen && !state.routes.stage3MoonBridgeOpen && !state.routes.stage3RainbowSlopeOpen) {
       if (state.startledSealedCount >= 2 || state.routes.stage3OwlCurtainSealed) {
-        // Un-autocorrected failure / constraint-violation state!
         state.terminalStateId = 'STATE_OVERLOAD_SHUTTER_BLOCKED';
       }
     }
@@ -326,13 +316,11 @@
     }
   }
 
-  // Physical 2D Navigation & Obstacle Collision Constraints across all 3 Stages
   function clampNavigationStep(state, nextX, nextZ) {
     const prevZ = state.explorerPos.z;
     let x = Math.max(-5.2, Math.min(5.2, nextX));
     let z = Math.max(-101.5, Math.min(7.5, nextZ));
 
-    // Prevent discrete tunneling across Stage 1, Stage 2, or Stage 3 chasms
     if (prevZ >= -18.25 && z <= -24.2 && !state.routes.stage1StoneBridgeOpen && state.routes.stage1ShyTunnelSealed) {
       z = -18.25;
     }
@@ -343,7 +331,6 @@
       z = -86.05;
     }
 
-    // Stage 1 Crossing (Z = -18.3 .. -24.2): Must use either Raised Stone Bridge (x in [-2.1, 0.6]) OR Unsealed Right Dark Tunnel (x in [2.1, 4.7])
     if (z < -18.3 && z > -24.2) {
       const onStoneBridge = state.routes.stage1StoneBridgeOpen && x >= -2.2 && x <= 0.7;
       const onSneakTunnel = !state.routes.stage1ShyTunnelSealed && x >= 2.0 && x <= 4.8;
@@ -353,13 +340,11 @@
         } else if (!state.routes.stage1ShyTunnelSealed && x >= 1.0) {
           x = Math.max(2.3, Math.min(4.4, x));
         } else {
-          // Physically blocked at chasm rim until player taps Stage 1 cracks to open Stone Bridge!
           z = Math.max(z, -18.25);
         }
       }
     }
 
-    // Stage 2 Waterway Gate (Z = -57.6 .. -59.2): Left channel requires Solar Waterway Open; Right channel requires Otter Log Boom Unsealed
     if (z < -57.5 && z > -59.4) {
       const leftOpen = state.routes.stage2SolarWaterwayOpen && x <= -0.3;
       const rightOpen = !state.routes.stage2ShyChannelSealed && x >= 0.4;
@@ -374,14 +359,12 @@
       }
     }
 
-    // Stage 3 Grand Altar Chasm (Z = -86.2 .. -95.2): Must cross on one of the 3 open bridges!
     if (z < -86.1 && z > -95.2) {
       const onSolar = state.routes.stage3SolarStairOpen && Math.abs(x) <= 1.45;
       const onMoon = state.routes.stage3MoonBridgeOpen && x <= -2.5 && x >= -5.0;
       const onRainbow = state.routes.stage3RainbowSlopeOpen && x >= 2.5 && x <= 5.0;
 
       if (!onSolar && !onMoon && !onRainbow) {
-        // Snap softly onto an open bridge if the player dragged toward the altar and a bridge IS open near them
         if (state.routes.stage3RainbowSlopeOpen && x > 1.4) {
           x = 3.8;
         } else if (state.routes.stage3MoonBridgeOpen && x < -1.4) {
@@ -395,7 +378,6 @@
         } else if (state.routes.stage3MoonBridgeOpen) {
           x = -3.8;
         } else {
-          // ALL 3 bridges closed (e.g., STATE_OVERLOAD_SHUTTER_BLOCKED or not yet unlocked): hard chasm boundary!
           z = Math.max(z, -86.05);
         }
       }
@@ -406,7 +388,6 @@
 
   // ---------------------------------------------------------------------------
   // Headless / Console Deterministic Interactive State Verification Function
-  // Verifies 4 concrete input sequences -> 4 mutually exclusive terminal states!
   // ---------------------------------------------------------------------------
   function verifyInteractiveStates() {
     const runScenario = (inputPlan) => {
@@ -449,41 +430,37 @@
       };
     };
 
-    // Case A (Overload Failure Input): Zero/low crack taps (only enough to pass S1/S2 or direct beam blast on Shy Creatures 1 & 5) -> STATE_OVERLOAD_SHUTTER_BLOCKED
     const caseOverload = runScenario([
-      // Tap 4 cracks in Stage 1 & 4 in Stage 2 -> 18 fireflies? Wait: keep fireflies = 16 (<18 so Solar Stair stays closed) & blast Shy Creatures 1 and 5!
       { type: 'tapCrack', x: -3.9, z: 4.2 },
       { type: 'tapCrack', x: 4.1, z: 0.2 },
       { type: 'tapCrack', x: -4.2, z: -4.8 },
-      { type: 'tapCrack', x: 4.3, z: -9.6 }, // 10 fireflies -> opens Stage 1 Stone Bridge
+      { type: 'tapCrack', x: 4.3, z: -9.6 },
       { type: 'move', x: 1.5, z: -13.0 },
-      { type: 'aimBeam', dx: 0.8, dz: -2.2, power: 1.4, frames: 18 }, // Over-illuminates Shy Creature 1 -> seals Stage 1 right shutter!
+      { type: 'aimBeam', dx: 0.8, dz: -2.2, power: 1.4, frames: 18 },
       { type: 'move', x: -0.8, z: -21.0 },
       { type: 'move', x: 0.0, z: -30.0 },
       { type: 'tapCrack', x: -3.8, z: -31.2 },
       { type: 'tapCrack', x: 3.9, z: -36.6 },
-      { type: 'tapCrack', x: -4.1, z: -42.4 }, // 16 fireflies -> opens Stage 2 Solar Waterway
+      { type: 'tapCrack', x: -4.1, z: -42.4 },
       { type: 'move', x: -1.8, z: -58.5 },
       { type: 'move', x: -1.8, z: -80.0 },
-      { type: 'aimBeam', dx: -0.6, dz: -2.4, power: 1.4, frames: 18 }, // Over-illuminates Shy Creature 5 -> startledSealedCount = 2!
+      { type: 'aimBeam', dx: -0.6, dz: -2.4, power: 1.4, frames: 18 },
       { type: 'move', x: 0.0, z: -85.8 },
-      { type: 'move', x: 0.0, z: -97.0 } // Attempts to cross chasm -> physically blocked at -86.05!
+      { type: 'move', x: 0.0, z: -97.0 }
     ]);
 
-    // Case B (Quiet Dark Sneak Input): Beam kept OFF (power=0), lateral sneak path x=+3.4 / -3.8 -> STATE_MOON_SILENT_AURORA
     const caseMoon = runScenario([
-      { type: 'move', x: 2.8, z: -9.5 },   // Sneaks past Creature 0 in the dark
-      { type: 'move', x: 3.4, z: -17.0 },  // Sneaks past Shy Creature 1 in the dark
-      { type: 'move', x: 3.3, z: -21.5 },  // Passes through unsealed Right Dark Tunnel
+      { type: 'move', x: 2.8, z: -9.5 },
+      { type: 'move', x: 3.4, z: -17.0 },
+      { type: 'move', x: 3.3, z: -21.5 },
       { type: 'move', x: 2.6, z: -42.0 },
-      { type: 'move', x: 2.8, z: -55.0 },  // Sneaks past Shy Creature 3 in the dark
-      { type: 'move', x: 2.4, z: -58.6 },  // Rows through unsealed Right Dark Mushroom Channel
-      { type: 'move', x: -3.6, z: -84.5 }, // Sneaks past Shy Creature 5 in the dark -> Moon Floating Stone Bridge levitates!
-      { type: 'move', x: -3.8, z: -90.5 }, // Crosses Moon Floating Stone Bridge
-      { type: 'move', x: -2.0, z: -97.5 }  // Reaches Grand Altar!
+      { type: 'move', x: 2.8, z: -55.0 },
+      { type: 'move', x: 2.4, z: -58.6 },
+      { type: 'move', x: -3.6, z: -84.5 },
+      { type: 'move', x: -3.8, z: -90.5 },
+      { type: 'move', x: -2.0, z: -97.5 }
     ]);
 
-    // Case C (Bright Solar Beam Input): Tap 10 cracks (22 fireflies) + aim beam at Light-Lovers 0 & 2 -> STATE_SOLAR_GOLD_CROWN
     const caseSolar = runScenario([
       { type: 'tapCrack', x: -3.9, z: 4.2 },
       { type: 'tapCrack', x: 4.1, z: 0.2 },
@@ -491,22 +468,21 @@
       { type: 'tapCrack', x: 4.3, z: -9.6 },
       { type: 'tapCrack', x: -4.0, z: -14.8 },
       { type: 'move', x: -1.0, z: -5.2 },
-      { type: 'aimBeam', dx: -0.6, dz: -2.0, power: 1.3, frames: 15 }, // Reveals Light-Lover 0 (Mushroom Mole)
+      { type: 'aimBeam', dx: -0.6, dz: -2.0, power: 1.3, frames: 15 },
       { type: 'tapCreature', id: 0 },
       { type: 'move', x: -0.8, z: -21.0 },
       { type: 'tapCrack', x: -3.8, z: -31.2 },
       { type: 'tapCrack', x: 3.9, z: -36.6 },
       { type: 'tapCrack', x: -4.1, z: -42.4 },
-      { type: 'tapCrack', x: 4.0, z: -48.2 }, // 20 fireflies
+      { type: 'tapCrack', x: 4.0, z: -48.2 },
       { type: 'move', x: -1.5, z: -37.2 },
-      { type: 'aimBeam', dx: -0.8, dz: -2.3, power: 1.3, frames: 15 }, // Reveals Light-Lover 2 (Pumice Frog)
+      { type: 'aimBeam', dx: -0.8, dz: -2.3, power: 1.3, frames: 15 },
       { type: 'tapCreature', id: 2 },
       { type: 'move', x: -1.8, z: -58.5 },
-      { type: 'move', x: 0.0, z: -90.5 }, // Crosses raised Central Golden Staircase!
+      { type: 'move', x: 0.0, z: -90.5 },
       { type: 'move', x: 0.0, z: -97.5 }
     ]);
 
-    // Case D (Full Mastery Rainbow Parade Input): Tap 14 cracks (30 fireflies) + befriend both Light-Lovers (with beam) & Shy Sleepers (dim tap) + 4-color gems -> STATE_RAINBOW_PARADE_FINALE
     const caseRainbow = runScenario([
       { type: 'tapCrack', x: -3.9, z: 4.2 },
       { type: 'tapCrack', x: 4.1, z: 0.2 },
@@ -534,7 +510,7 @@
       { type: 'tapCrack', x: 4.5, z: -73.4 },
       { type: 'move', x: 1.6, z: -72.6 },  { type: 'aimBeam', dx: 0.6, dz: -2.2, power: 1.3, frames: 15 }, { type: 'tapCreature', id: 4 },
       { type: 'move', x: -2.7, z: -82.2 }, { type: 'tapCreature', id: 5 },
-      { type: 'move', x: 3.8, z: -90.5 },  // Crosses Rainbow Hidden Crystal Slope!
+      { type: 'move', x: 3.8, z: -90.5 },
       { type: 'move', x: 1.8, z: -97.5 }
     ]);
 
@@ -560,6 +536,32 @@
 
   global.__verifyInteractiveStates = verifyInteractiveStates;
 
+  // Compute exact walking surface elevation combining `CaveWorld.getFloorHeight` + raised bridge spans
+  function computeWalkSurfaceY(state, world, x, z) {
+    const isPavedBand = (z > -26.2 || z < -66.0) && !(z < -18.4 && z > -24.1 && x < 2.0) && !(z < -86.2 && z > -95.2);
+    let y = CaveWorld.getFloorHeight(x, z) + (isPavedBand ? 0.028 : 0.0);
+    // Stage 1 Stone Bridge arch top surface
+    if (z < -18.3 && z > -24.2 && x >= -2.25 && x <= 0.75 && state.routes.stage1StoneBridgeOpen) {
+      const bridgeT = Math.max(0, Math.min(1, (z + 18.3) / -5.9));
+      const bridgeSurface = world.gimmicks.g1StoneBridge.group.position.y + 0.17 + Math.sin(bridgeT * Math.PI) * 0.06;
+      y = Math.max(y, bridgeSurface);
+    }
+    // Stage 3 Grand Chasm 3-Way Bridges
+    if (z < -86.1 && z > -95.2) {
+      const archT = Math.max(0, Math.min(1, (z + 86.1) / -9.1));
+      let bridgeSurface = -99;
+      if (state.routes.stage3RainbowSlopeOpen && x > 2.2) {
+        bridgeSurface = world.gimmicks.g6RainbowSlope.group.position.y + 0.15 + Math.sin(archT * Math.PI) * 0.38;
+      } else if (state.routes.stage3MoonBridgeOpen && x < -2.2) {
+        bridgeSurface = world.gimmicks.g5MoonBridge.group.position.y + 0.10;
+      } else if (state.routes.stage3SolarStairOpen && Math.abs(x) <= 2.2) {
+        bridgeSurface = world.gimmicks.g4SolarStair.group.position.y + 0.18 + Math.sin(archT * Math.PI) * 0.25;
+      }
+      y = Math.max(y, bridgeSurface);
+    }
+    return y;
+  }
+
   // ---------------------------------------------------------------------------
   // Live 3D Game Application Controller
   // ---------------------------------------------------------------------------
@@ -578,36 +580,35 @@
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08; // Within mandatory 1.0 ~ 1.15
+    renderer.toneMappingExposure = 1.08;
     if (THREE.sRGBEncoding) {
       renderer.outputEncoding = THREE.sRGBEncoding;
     }
 
     const scene = new THREE.Scene();
-    const fogHex = CaveTextures.oklchToHex(0.08, 0.032, 252);
+    // Deep blue-black true cavern darks (L = 0.042 < 0.05) + gentle 0.019 FogExp2 preserving distant cathedral silhouettes
+    const fogHex = CaveTextures.oklchToHex(0.042, 0.022, 254);
     scene.background = new THREE.Color(fogHex);
-    scene.fog = new THREE.FogExp2(fogHex, 0.031);
+    scene.fog = new THREE.FogExp2(fogHex, 0.019);
 
-    // PMREMGenerator + RoomEnvironment for realistic metallic, glass, crystal & water reflections
     const pmremGen = new THREE.PMREMGenerator(renderer);
     if (pmremGen.compileEquirectangularShader) pmremGen.compileEquirectangularShader();
     const roomEnv = new CaveTextures.CaveRoomEnvironment();
     const envRT = pmremGen.fromScene(roomEnv);
     scene.environment = envRT.texture;
 
-    // PerspectiveCamera (never fixed: dynamically shifts 3D position, parallax & pitch across actions & stages)
     const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.12, 165);
     camera.position.set(0, 4.4, 12.8);
 
-    // Subtle dark-cave ambient + 2048x2048 PCFSoftShadowMap DirectionalLight tracking the explorer
+    // Restrained ambient & cool rock-shadow rim light so unlit cave crevices plunge into true darkness (L < 0.05)
     const hemiLight = new THREE.HemisphereLight(
-      CaveTextures.oklchToHex(0.34, 0.06, 242),
-      CaveTextures.oklchToHex(0.18, 0.04, 65),
-      0.24
+      CaveTextures.oklchToHex(0.30, 0.05, 244),
+      CaveTextures.oklchToHex(0.10, 0.03, 65),
+      0.075
     );
     scene.add(hemiLight);
 
-    const dirLight = new THREE.DirectionalLight(CaveTextures.oklchToHex(0.68, 0.07, 235), 0.38);
+    const dirLight = new THREE.DirectionalLight(CaveTextures.oklchToHex(0.56, 0.055, 246), 0.13);
     dirLight.position.set(5.5, 13.0, 9.0);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.set(2048, 2048);
@@ -624,8 +625,18 @@
     scene.add(dirLight);
     scene.add(dirLight.target);
 
-    // Build Procedural Materials, World, Explorer, Taichi Firefly Simulation & Audio
+    // Build Procedural Materials, World, Explorer, Firefly Swarm & Audio
     const { materials, texSets } = CaveTextures.createMaterialLibrary();
+    const maxAniso = Math.min(16, Math.max(8, renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 8));
+    Object.keys(texSets).forEach((k) => {
+      const ts = texSets[k];
+      if (ts && ts.map) {
+        ts.map.anisotropy = maxAniso;
+        if (ts.normalMap) ts.normalMap.anisotropy = maxAniso;
+        if (ts.roughnessMap) ts.roughnessMap.anisotropy = maxAniso;
+      }
+    });
+
     const world = CaveWorld.buildCaveWorld(scene, materials);
     const explorer = CaveWorld.buildExplorer(materials);
     scene.add(explorer.root);
@@ -634,15 +645,17 @@
     const audio = new CaveAudio();
 
     let state = createLogicalState();
-    explorer.root.position.set(state.explorerPos.x, 0, state.explorerPos.z);
+    explorer.root.position.set(state.explorerPos.x, CaveWorld.getFloorHeight(0, 6.4), state.explorerPos.z);
+    explorer.rig.rotation.y = Math.PI;
 
-    // Breadcrumb trail buffer so up to 6 befriended creatures march smoothly in a single-file parade!
+    // Expose safe visual inspection hook for multi-stage debug/camera framing without altering gameplay
+    global.__caveDebug = { state, world, explorer, camera, fireflySim, renderer, scene };
+
     const trailHistory = [];
     for (let i = 0; i < 180; i++) {
       trailHistory.push({ x: 0, z: 6.4 + i * 0.06, yaw: Math.PI });
     }
 
-    // Collect interactive raycast targets
     const interactMeshes = [];
     world.cracks.forEach((c) => interactMeshes.push(c.hitMesh));
     world.gems.forEach((g) => interactMeshes.push(g.hitMesh));
@@ -677,6 +690,19 @@
     let lastAnnouncedTerminal = null;
     let prevBridgeFlags = { b1: false, b2: false, b4: false, b5: false, b6: false };
 
+    // Character expression & pendulum animation state
+    let happyExprTimer = 0;
+    let waveArmTimer = 0;
+    let blinkTimer = 3.6;
+    let blinkProgress = 0;
+    let pendX = 0;
+    let pendZ = 0;
+    let pendVelX = 0;
+    let pendVelZ = 0;
+    let prevExplorerX = state.explorerPos.x;
+    let prevExplorerZ = state.explorerPos.z;
+    let prevYaw = Math.PI;
+
     function syncPictorialHUD() {
       for (let s = 0; s < 3; s++) {
         stageNodes[s].classList.toggle('active', state.stage === s + 1);
@@ -702,10 +728,19 @@
 
     function resetCaveGame() {
       state = createLogicalState();
+      if (global.__caveDebug) global.__caveDebug.state = state;
       lastAnnouncedTerminal = null;
       prevBridgeFlags = { b1: false, b2: false, b4: false, b5: false, b6: false };
-      explorer.root.position.set(0, 0, 6.4);
+      happyExprTimer = 0;
+      waveArmTimer = 0;
+      pendX = pendZ = pendVelX = pendVelZ = 0;
+
+      const startY = CaveWorld.getFloorHeight(0, 6.4);
+      explorer.root.position.set(0, startY, 6.4);
       explorer.rig.rotation.y = Math.PI;
+      prevExplorerX = 0;
+      prevExplorerZ = 6.4;
+      prevYaw = Math.PI;
       fireflySim.setCollectedJarCount(2);
 
       trailHistory.length = 0;
@@ -716,6 +751,7 @@
       for (let i = 0; i < world.cracks.length; i++) {
         world.cracks[i].remainingFireflies = 2;
         world.cracks[i].slitMesh.scale.setScalar(1);
+        world.cracks[i].leakHalo.visible = true;
       }
       for (let i = 0; i < world.gems.length; i++) {
         world.gems[i].collected = false;
@@ -732,9 +768,10 @@
         const cr = world.creatures[i];
         cr.root.position.copy(cr.homePos);
         cr.root.rotation.y = 0;
+        cr.bodyGroup.scale.set(1, 1, 1);
         cr.silhouette.visible = true;
         cr.silhouette.scale.setScalar(1.25);
-        cr.silhouette.material.opacity = 0.88;
+        cr.silhouette.material.opacity = 0.90;
       }
 
       world.raft.group.position.set(0, -0.14, -28.6);
@@ -791,12 +828,11 @@
     function projectToGround(clientX, clientY, outVec) {
       updateNDC(clientX, clientY);
       raycaster.setFromCamera(pointerNDC, camera);
-      const planeY = state.onRaft ? -0.20 : 0.0;
+      const planeY = state.onRaft ? -0.20 : explorer.root.position.y;
       groundPlane.constant = -planeY;
       return raycaster.ray.intersectPlane(groundPlane, outVec);
     }
 
-    // Dedicated Bottom-Right Lantern Pad Drag -> Direct 3D Beam Aiming!
     lanternPad.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -833,7 +869,7 @@
 
       if (len > 4) {
         const normX = dx / maxR;
-        const normZ = dy / maxR; // screen up (negative dy) -> cave forward (-Z)
+        const normZ = dy / maxR;
         const bLen = Math.hypot(normX, normZ) || 1;
         state.beamDirX = normX / bLen;
         state.beamDirZ = normZ / bLen;
@@ -855,7 +891,6 @@
     lanternPad.addEventListener('pointerup', endPadDrag);
     lanternPad.addEventListener('pointercancel', endPadDrag);
 
-    // Main 3D Canvas Tap & Drag
     canvas.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       audio.unlock();
@@ -874,7 +909,6 @@
       updateNDC(e.clientX, e.clientY);
       raycaster.setFromCamera(pointerNDC, camera);
 
-      // Check if drag starts directly on Explorer/Lantern OR on a Big Shadow silhouette!
       const shadowHits = raycaster.intersectObjects(shadowMeshes, false);
       const hitExplorerDist = projectToGround(e.clientX, e.clientY, rayHitPoint)
         ? Math.hypot(rayHitPoint.x - state.explorerPos.x, rayHitPoint.z - state.explorerPos.z)
@@ -921,7 +955,8 @@
         state.walkTarget.z = Math.max(-101.0, Math.min(7.2, rayHitPoint.z));
         state.walkTarget.active = true;
         state.pendingInteract = null;
-        world.walkTargetRing.position.set(state.walkTarget.x, state.onRaft ? -0.16 : 0.06, state.walkTarget.z);
+        const ringY = state.onRaft ? -0.16 : (computeWalkSurfaceY(state, world, state.walkTarget.x, state.walkTarget.z) + 0.045);
+        world.walkTargetRing.position.set(state.walkTarget.x, ringY, state.walkTarget.z);
         world.targetRingMat.opacity = 0.72;
       }
     });
@@ -946,11 +981,12 @@
               fireflySim.emitCrackBurst(cObj.worldPos, res.gainedNew ? 14 : 4);
               fireflySim.setCollectedJarCount(state.fireflyCount);
               audio.playFireflyCollect(state.lanternTierIndex, !res.gainedNew);
-              // Turn explorer happily toward the tapped crack
               explorer.rig.rotation.y = Math.atan2(
                 cObj.worldPos.x - state.explorerPos.x,
                 cObj.worldPos.z - state.explorerPos.z
               );
+              happyExprTimer = 1.8;
+              waveArmTimer = 1.1;
               syncPictorialHUD();
               return;
             }
@@ -963,7 +999,6 @@
               triggerGemPickupVisual(gIdx);
               return;
             }
-            // Walk over to collect it automatically on arrival!
             state.walkTarget.x = gObj.worldPos.x;
             state.walkTarget.z = gObj.worldPos.z + 0.6;
             state.walkTarget.active = true;
@@ -973,9 +1008,10 @@
         } else if (uData.interactType === 'creature') {
           const cIdx = uData.index;
           const cr = world.creatures[cIdx];
-          // In Rainbow Parade Finale, tapping any friend conducts a celebratory musical bounce!
           if (state.creatureStates[cIdx] === 'FRIEND_JOINED') {
             cr.happyBounce = 1.0;
+            happyExprTimer = 1.6;
+            waveArmTimer = 1.2;
             audio.playCreatureVoice(cIdx, true);
             return;
           }
@@ -983,12 +1019,13 @@
           if (res.joined) {
             cr.happyBounce = 1.2;
             cr.silhouette.visible = false;
+            happyExprTimer = 2.2;
+            waveArmTimer = 1.4;
             audio.playCreatureVoice(cIdx, true);
             syncPictorialHUD();
             return;
           }
           if (!res.blocked) {
-            // Walk gently closer without turning on spotlight beam!
             state.beamActive = false;
             state.walkTarget.x = cr.homePos.x * 0.7;
             state.walkTarget.z = cr.homePos.z + 1.8;
@@ -998,18 +1035,19 @@
           }
         } else if (uData.interactType === 'grandCrystal') {
           state.grandCrystalHarmonicIdx = (state.grandCrystalHarmonicIdx + 1) % 6;
+          happyExprTimer = 2.0;
           audio.playFinaleChord(state.terminalStateId || 'STATE_SOLAR_GOLD_CROWN');
           return;
         }
       }
 
-      // Tap on cave floor or water -> walk / row smoothly to tapped spot!
       if (projectToGround(clientX, clientY, rayHitPoint)) {
         state.walkTarget.x = Math.max(-5.2, Math.min(5.2, rayHitPoint.x));
         state.walkTarget.z = Math.max(-101.0, Math.min(7.2, rayHitPoint.z));
         state.walkTarget.active = true;
         state.pendingInteract = null;
-        world.walkTargetRing.position.set(state.walkTarget.x, state.onRaft ? -0.16 : 0.06, state.walkTarget.z);
+        const ringY = state.onRaft ? -0.16 : (computeWalkSurfaceY(state, world, state.walkTarget.x, state.walkTarget.z) + 0.045);
+        world.walkTargetRing.position.set(state.walkTarget.x, ringY, state.walkTarget.z);
         world.targetRingMat.opacity = 0.78;
       }
     }
@@ -1018,9 +1056,9 @@
       const gObj = world.gems[gIdx];
       gObj.collected = true;
       gObj.group.visible = false;
+      happyExprTimer = 1.7;
       audio.playGemCollect(gObj.colorIdx);
 
-      // Reveal corresponding physical gem crystal on the explorer's backpack & expand backpack glow!
       const cIdx = gObj.colorIdx;
       const countOfCol = state.gemsByColor[cIdx];
       const slotIdx = Math.min(2, countOfCol - 1) * 4 + cIdx;
@@ -1032,7 +1070,6 @@
       explorer.backpackGroup.scale.set(puff, puff, puff * 1.08);
       explorer.packMat.emissiveIntensity = 0.12 + (state.totalGems / 12) * 0.62;
 
-      // Blend collected gem hues into the glowing backpack PointLight
       let sumSin = 0;
       let sumCos = 0;
       for (let c = 0; c < 4; c++) {
@@ -1064,11 +1101,15 @@
     canvas.addEventListener('pointercancel', endCanvasPointer);
 
     // -------------------------------------------------------------------------
-    // Main Real-Time 3D Animation & Physics Loop
+    // Main Real-Time 3D Animation, Kinematics, Lighting & Reflection Loop
     // -------------------------------------------------------------------------
     const clock = new THREE.Clock();
     const lanternWorldPos = new THREE.Vector3();
     const crackScreenProj = new THREE.Vector3();
+    const swarmReflectSample = { x: 0, y: 0, z: 0, strength: 0, r: 0.6, g: 0.95, b: 0.45 };
+    const amberRefCol = CaveTextures.oklchToThreeColor(0.84, 0.16, 78);
+    const cyanRefCol = CaveTextures.oklchToThreeColor(0.74, 0.16, 186);
+    const wayColTmp = new THREE.Color();
     let walkCycle = 0;
 
     function animate() {
@@ -1098,13 +1139,11 @@
           if (movedActual > 0.002) {
             isMoving = true;
             const targetYaw = Math.atan2(dx, dz);
-            // Smooth angular interpolation
             let diff = targetYaw - explorer.rig.rotation.y;
             while (diff > Math.PI) diff -= Math.PI * 2;
             while (diff < -Math.PI) diff += Math.PI * 2;
             explorer.rig.rotation.y += diff * Math.min(1, dt * 10);
 
-            // Record breadcrumb for single-file friend procession!
             const headTrail = trailHistory[0];
             if (Math.hypot(state.explorerPos.x - headTrail.x, state.explorerPos.z - headTrail.z) > 0.16) {
               trailHistory.unshift({
@@ -1115,7 +1154,6 @@
               if (trailHistory.length > 220) trailHistory.pop();
             }
           } else {
-            // Hit a sealed door or unbridged chasm rim -> stop walk target cleanly
             state.walkTarget.active = false;
           }
         } else {
@@ -1123,7 +1161,6 @@
         }
       }
 
-      // Auto-complete pending tap-to-approach gem or gentle creature interaction
       if (state.pendingInteract) {
         if (state.pendingInteract.type === 'gem') {
           if (applyGemTapInput(state, state.pendingInteract.index)) {
@@ -1136,6 +1173,8 @@
           if (res.joined) {
             world.creatures[cIdx].happyBounce = 1.2;
             world.creatures[cIdx].silhouette.visible = false;
+            happyExprTimer = 2.2;
+            waveArmTimer = 1.4;
             audio.playCreatureVoice(cIdx, true);
             syncPictorialHUD();
             state.pendingInteract = null;
@@ -1143,7 +1182,6 @@
         }
       }
 
-      // Auto-pickup glinting gems when walking right over them (< 1.05m) so kids never struggle!
       for (let i = 0; i < 12; i++) {
         if (!world.gems[i].collected) {
           const d = Math.hypot(state.explorerPos.x - world.gems[i].worldPos.x, state.explorerPos.z - world.gems[i].worldPos.z);
@@ -1181,13 +1219,25 @@
         if (state.terminalStateId === 'STATE_OVERLOAD_SHUTTER_BLOCKED') {
           audio.playShutterSealed();
         } else {
+          happyExprTimer = 3.5;
+          waveArmTimer = 2.0;
           audio.playFinaleChord(state.terminalStateId);
         }
         syncPictorialHUD();
       }
       syncPictorialHUD();
 
-      // 3. Position Explorer, Raft, Oar & Boots
+      // 3. Explorer Terrain Grounding, Full-Body Kinematics, Scarf, Lantern Pendulum & Expressions
+      const safeDt = Math.max(0.004, dt);
+      const speedLin = Math.hypot(state.explorerPos.x - prevExplorerX, state.explorerPos.z - prevExplorerZ) / safeDt;
+      let yawDelta = explorer.rig.rotation.y - prevYaw;
+      while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+      while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+      const yawVel = yawDelta / safeDt;
+      prevExplorerX = state.explorerPos.x;
+      prevExplorerZ = state.explorerPos.z;
+      prevYaw = explorer.rig.rotation.y;
+
       if (state.onRaft) {
         const bob = Math.sin(elapsed * 2.2) * 0.035;
         world.raft.group.position.x += (state.explorerPos.x - world.raft.group.position.x) * Math.min(1, dt * 8);
@@ -1197,29 +1247,109 @@
         world.raft.oarPivot.rotation.y = isMoving ? Math.sin(elapsed * 6.5) * 0.55 : Math.sin(elapsed * 1.5) * 0.08;
 
         explorer.root.position.set(world.raft.group.position.x, 0.16 + bob, world.raft.group.position.z - 0.35);
-        explorer.bootL.position.z = 0.03;
-        explorer.bootR.position.z = 0.03;
+        explorer.rig.position.y *= 0.82;
+        explorer.legPivotL.rotation.x *= 0.82;
+        explorer.legPivotR.rotation.x *= 0.82;
+        explorer.footAOL.visible = explorer.footAOR.visible = false;
       } else {
-        let floorY = 0.0;
-        if (state.explorerPos.z < -86.2 && state.explorerPos.z > -95.2) {
-          // Slight arch rise on Stage 3 bridges
-          const archT = (state.explorerPos.z + 86.2) / -9.0;
-          floorY = Math.sin(Math.max(0, Math.min(1, archT)) * Math.PI) * 0.28;
-        }
-        if (isMoving) {
-          walkCycle += dt * 11.0;
-          explorer.bootL.position.z = 0.03 + Math.sin(walkCycle) * 0.14;
-          explorer.bootR.position.z = 0.03 - Math.sin(walkCycle) * 0.14;
-          explorer.rig.position.y = Math.abs(Math.sin(walkCycle)) * 0.055;
-        } else {
-          explorer.rig.position.y *= 0.85;
-        }
+        const floorY = computeWalkSurfaceY(state, world, state.explorerPos.x, state.explorerPos.z);
         explorer.root.position.set(state.explorerPos.x, floorY, state.explorerPos.z);
+        explorer.footAOL.visible = explorer.footAOR.visible = true;
+
+        if (isMoving) {
+          walkCycle += dt * 11.2;
+          const stride = Math.sin(walkCycle);
+          explorer.legPivotL.rotation.x = -stride * 0.42;
+          explorer.legPivotR.rotation.x = stride * 0.42;
+          explorer.rig.position.y = Math.abs(stride) * 0.048;
+
+          // Independent per-foot contact shadow tracking & lift fade!
+          const sinY = Math.sin(explorer.rig.rotation.y);
+          const cosY = Math.cos(explorer.rig.rotation.y);
+          const fwdL = stride * 0.14;
+          const fwdR = -stride * 0.14;
+          explorer.footAOL.position.set(-0.125 * cosY + fwdL * sinY, 0.014, 0.125 * sinY + fwdL * cosY);
+          explorer.footAOR.position.set(0.125 * cosY + fwdR * sinY, 0.014, -0.125 * sinY + fwdR * cosY);
+          const liftL = Math.max(0, stride);
+          const liftR = Math.max(0, -stride);
+          explorer.footAOL.scale.setScalar(1.0 - liftL * 0.42);
+          explorer.footAOR.scale.setScalar(1.0 - liftR * 0.42);
+        } else {
+          explorer.rig.position.y *= 0.84;
+          explorer.legPivotL.rotation.x *= 0.84;
+          explorer.legPivotR.rotation.x *= 0.84;
+          const sinY = Math.sin(explorer.rig.rotation.y);
+          const cosY = Math.cos(explorer.rig.rotation.y);
+          explorer.footAOL.position.set(-0.125 * cosY, 0.014, 0.125 * sinY);
+          explorer.footAOR.position.set(0.125 * cosY, 0.014, -0.125 * sinY);
+          explorer.footAOL.scale.setScalar(1.0);
+          explorer.footAOR.scale.setScalar(1.0);
+        }
       }
 
-      // 4. Update Lantern Light Radius, Distance Attenuation & Aimed Beam Cone
+      // Articulated Left Arm (counter-phase swing / cheerful friend wave / beam balance)
+      if (waveArmTimer > 0) {
+        waveArmTimer = Math.max(0, waveArmTimer - dt);
+        explorer.leftShoulder.rotation.x += (-2.25 - explorer.leftShoulder.rotation.x) * Math.min(1, dt * 12);
+        explorer.leftShoulder.rotation.z = 0.45 + Math.sin(elapsed * 14.0) * 0.34;
+        explorer.leftElbow.rotation.x = -0.55;
+      } else {
+        const targetLeftX = state.beamActive
+          ? 0.22
+          : (isMoving && !state.onRaft ? -Math.sin(walkCycle) * 0.34 : Math.sin(elapsed * 1.8) * 0.04);
+        const targetLeftZ = state.beamActive ? 0.36 : 0.22;
+        explorer.leftShoulder.rotation.x += (targetLeftX - explorer.leftShoulder.rotation.x) * Math.min(1, dt * 10);
+        explorer.leftShoulder.rotation.z += (targetLeftZ - explorer.leftShoulder.rotation.z) * Math.min(1, dt * 10);
+        explorer.leftElbow.rotation.x += (-0.32 - explorer.leftElbow.rotation.x) * Math.min(1, dt * 10);
+      }
+
+      // Swaying Madder-Terracotta Scarf Tails (delayed flutter from walking & turning)
+      const moveFactor = Math.min(1.0, speedLin / 4.8);
+      explorer.scarfTailL.rotation.x = Math.PI * 0.88 - moveFactor * 0.38 - Math.sin(walkCycle * 1.0 - 0.6) * 0.14 * moveFactor;
+      explorer.scarfTailR.rotation.x = Math.PI * 0.90 - moveFactor * 0.34 - Math.sin(walkCycle * 1.0 - 1.2) * 0.14 * moveFactor;
+      const scarfTurn = Math.max(-0.35, Math.min(0.35, -yawVel * 0.08));
+      explorer.scarfTailL.rotation.z = -0.18 + scarfTurn + Math.sin(elapsed * 2.6) * 0.04;
+      explorer.scarfTailR.rotation.z = 0.12 + scarfTurn + Math.cos(elapsed * 2.3) * 0.04;
+
+      // Facial Expressions: Natural Blink + Happy Smile + Careful Sneak Near Shy Creatures
+      if (happyExprTimer > 0) happyExprTimer = Math.max(0, happyExprTimer - dt);
+      let nearShy = false;
+      for (let c = 0; c < 6; c++) {
+        if (CREATURE_META[c].trait === 'LIGHT_SHY' && state.creatureStates[c] !== 'FRIEND_JOINED' && state.creatureStates[c] !== 'STARTLED_SEALED') {
+          if (Math.hypot(state.explorerPos.x - CREATURE_META[c].x, state.explorerPos.z - CREATURE_META[c].z) < 4.9) {
+            nearShy = true;
+            break;
+          }
+        }
+      }
+
+      blinkTimer -= dt;
+      if (blinkTimer <= 0) {
+        blinkProgress = 1.0;
+        blinkTimer = 3.5 + Math.abs(Math.sin(elapsed * 13.7)) * 2.0;
+      }
+      if (blinkProgress > 0) {
+        blinkProgress = Math.max(0, blinkProgress - dt * 7.2);
+      }
+      const blinkAmt = blinkProgress > 0 ? Math.sin(blinkProgress * Math.PI) : 0;
+      const squintBase = nearShy ? -0.78 : (happyExprTimer > 0 ? -1.05 : -1.35);
+      const lidRot = squintBase + (0.16 - squintBase) * blinkAmt;
+      explorer.eyelids[0].rotation.x = lidRot;
+      explorer.eyelids[1].rotation.x = lidRot;
+
+      explorer.mouthHappy.visible = happyExprTimer > 0;
+      explorer.mouthCareful.visible = happyExprTimer <= 0 && nearShy;
+      explorer.mouthCalm.visible = happyExprTimer <= 0 && !nearShy;
+
+      const browLift = happyExprTimer > 0 ? 0.080 : (nearShy ? 0.062 : 0.068);
+      const browTilt = happyExprTimer > 0 ? 0.14 : (nearShy ? -0.16 : 0.08);
+      explorer.brows[0].position.y = explorer.brows[1].position.y = browLift;
+      explorer.brows[0].rotation.z = browTilt;
+      explorer.brows[1].rotation.z = -browTilt;
+
+      // 4. Right Arm Lantern Pose, Pendulum Gravity Swing & Shadow-Casting Lantern/Beam Lights
       const tierSpec = LANTERN_TIERS[state.lanternTierIndex];
-      const flicker = 1.0 + Math.sin(elapsed * 7.3) * 0.035;
+      const flicker = 1.0 + Math.sin(elapsed * 7.1) * 0.03 + Math.cos(elapsed * 11.3) * 0.015;
       explorer.lanternLight.distance += (tierSpec.lightDist - explorer.lanternLight.distance) * Math.min(1, dt * 5);
       explorer.lanternLight.intensity += (tierSpec.intensity * flicker - explorer.lanternLight.intensity) * Math.min(1, dt * 6);
 
@@ -1230,46 +1360,263 @@
         while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
         explorer.rig.rotation.y += yawDiff * Math.min(1, dt * 14);
 
-        explorer.lanternArm.position.y += (0.88 - explorer.lanternArm.position.y) * Math.min(1, dt * 10);
-        explorer.beamTarget.position.set(state.beamDirX * 8.0, 0.55, state.beamDirZ * 8.0);
-        explorer.beamSpot.intensity += (4.6 - explorer.beamSpot.intensity) * Math.min(1, dt * 10);
-        explorer.beamSpot.distance = 9.0 + tierSpec.radius * 1.1;
+        explorer.rightShoulder.rotation.x += (-0.94 - explorer.rightShoulder.rotation.x) * Math.min(1, dt * 11);
+        explorer.rightElbow.rotation.x += (-0.42 - explorer.rightElbow.rotation.x) * Math.min(1, dt * 11);
+
+        explorer.beamTarget.position.set(state.beamDirX * 8.5, 0.52, state.beamDirZ * 8.5);
+        explorer.beamSpot.castShadow = true;
+        explorer.beamSpot.intensity += (5.2 - explorer.beamSpot.intensity) * Math.min(1, dt * 10);
+        explorer.beamSpot.distance = 9.5 + tierSpec.radius * 1.15;
         explorer.beamConeMesh.visible = true;
         explorer.beamConeMesh.lookAt(
-          explorer.root.position.x + state.beamDirX * 8.0,
-          explorer.root.position.y + 0.55,
-          explorer.root.position.z + state.beamDirZ * 8.0
+          explorer.root.position.x + state.beamDirX * 8.5,
+          explorer.root.position.y + 0.52,
+          explorer.root.position.z + state.beamDirZ * 8.5
         );
       } else {
-        explorer.lanternArm.position.y += (0.68 - explorer.lanternArm.position.y) * Math.min(1, dt * 8);
-        explorer.beamSpot.intensity *= 0.82;
+        const armWalkBob = isMoving && !state.onRaft ? Math.cos(walkCycle) * 0.08 : Math.sin(elapsed * 2.0) * 0.025;
+        explorer.rightShoulder.rotation.x += (-0.52 + armWalkBob - explorer.rightShoulder.rotation.x) * Math.min(1, dt * 9);
+        explorer.rightElbow.rotation.x += (-0.68 - explorer.rightElbow.rotation.x) * Math.min(1, dt * 9);
+
+        explorer.beamSpot.intensity *= 0.80;
         if (explorer.beamSpot.intensity < 0.05) {
+          explorer.beamSpot.intensity = 0;
+          explorer.beamSpot.castShadow = false; // Zero spotlight shadow pass cost when not aiming!
           explorer.beamConeMesh.visible = false;
         }
       }
 
-      // Fade walk target ripple ring
+      // Gravity-compensated damped spring pendulum on the gripped glass lantern jar (0.06..0.18 rad)
+      const driveX = (isMoving ? Math.sin(walkCycle) * 0.14 : Math.sin(elapsed * 2.1) * 0.04);
+      const driveZ = Math.max(-0.18, Math.min(0.18, yawVel * 0.045)) + Math.cos(elapsed * 1.7) * 0.025;
+      pendVelX += ((driveX - pendX) * 26.0 - pendVelX * 6.5) * dt;
+      pendVelZ += ((driveZ - pendZ) * 26.0 - pendVelZ * 6.5) * dt;
+      pendX = Math.max(-0.22, Math.min(0.22, pendX + pendVelX * dt));
+      pendZ = Math.max(-0.22, Math.min(0.22, pendZ + pendVelZ * dt));
+
+      const armPitchSum = explorer.rightShoulder.rotation.x + explorer.rightElbow.rotation.x;
+      explorer.lanternPendulumPivot.rotation.set(
+        -armPitchSum + pendX,
+        0,
+        -explorer.rightShoulder.rotation.z + pendZ
+      );
+
       world.targetRingMat.opacity *= state.walkTarget.active ? 0.98 : 0.86;
       world.walkTargetRing.scale.setScalar(1.0 + Math.sin(elapsed * 5.0) * 0.12);
 
-      // Animate Lake Water UV flow
+      // Animate Lake & Puddle Water UV micro-drift
       if (texSets.waterRipple && texSets.waterRipple.map) {
-        texSets.waterRipple.map.offset.y = (elapsed * 0.025) % 1;
-        texSets.waterRipple.bumpMap.offset.x = Math.sin(elapsed * 0.25) * 0.08;
+        texSets.waterRipple.map.offset.y = (elapsed * 0.022) % 1;
+        texSets.waterRipple.normalMap.offset.x = Math.sin(elapsed * 0.25) * 0.08;
+      }
+      if (texSets.puddleWater && texSets.puddleWater.normalMap) {
+        texSets.puddleWater.normalMap.offset.x = (elapsed * 0.018) % 1;
+        texSets.puddleWater.normalMap.offset.y = Math.sin(elapsed * 0.35) * 0.04;
       }
 
-      // 5. Update Taichi Firefly Particle Simulation (360 particles + up to 36 inside-jar fireflies!)
-      explorer.lanternJarGroup.getWorldPosition(lanternWorldPos);
-      fireflySim.update(dt, elapsed, lanternWorldPos, state.lanternRadius, 0.75 + state.lanternTierIndex * 0.35);
+      // 5. Update Camera First so Firefly Billboard Halos, Motion Trails & Stone-Lantern Halos Face Exact Camera!
+      let desiredCamX = state.explorerPos.x * 0.66 + (state.beamActive ? state.beamDirX * 1.15 : 0);
+      let desiredCamY = 4.18;
+      let desiredCamZ = state.explorerPos.z + 6.30;
+      let lookX = state.explorerPos.x * 0.82 + (state.beamActive ? state.beamDirX * 2.1 : 0);
+      let lookY = 0.98;
+      let lookZ = state.explorerPos.z - 2.45 + (state.beamActive ? state.beamDirZ * 1.8 : 0);
 
-      // 6. Animate 18 Wall Cracks & 12 Gems
+      if (state.onRaft) {
+        desiredCamY = 3.35;
+        desiredCamZ = state.explorerPos.z + 6.85;
+        lookY = 0.60;
+      } else if (state.explorerPos.z < -85.0) {
+        desiredCamY = 5.35;
+        desiredCamZ = state.explorerPos.z + 8.2;
+        lookY = 1.72;
+        lookZ = Math.min(lookZ, -97.5);
+      }
+
+      camera.position.x += (desiredCamX - camera.position.x) * Math.min(1, dt * 4.5);
+      camera.position.y += (desiredCamY - camera.position.y) * Math.min(1, dt * 4.0);
+      camera.position.z += (desiredCamZ - camera.position.z) * Math.min(1, dt * 4.8);
+      camera.lookAt(lookX, lookY, lookZ);
+
+      dirLight.position.set(state.explorerPos.x + 5.5, 13.0, state.explorerPos.z + 8.0);
+      dirLight.target.position.set(state.explorerPos.x, 0, state.explorerPos.z - 2.0);
+      dirLight.target.updateMatrixWorld();
+
+      // 6. Update Genji-Firefly Particle Simulation (360 cores + 360 billboard halos + 1,440 trail ribbons + 36 jar units)
+      explorer.lanternJarGroup.getWorldPosition(lanternWorldPos);
+      fireflySim.update(dt, elapsed, lanternWorldPos, state.lanternRadius, 0.75 + state.lanternTierIndex * 0.35, camera);
+
+      // 7. Update 8 Stone-Lantern Waymarkers + Pool 2 Nearest Local PointLights + 12 Real-Time Reflective Puddles!
+      let near1Idx = 0;
+      let near2Idx = 1;
+      let near1Dist = 9999;
+      let near2Dist = 9999;
+      for (let i = 0; i < world.stoneLanterns.length; i++) {
+        const sl = world.stoneLanterns[i];
+        const flickerSL = 0.86 + 0.14 * Math.sin(elapsed * 4.6 + i * 1.9);
+        sl.emberMat.emissiveIntensity = 1.05 * flickerSL;
+        sl.lanternHaloMat.opacity = 0.46 * flickerSL;
+        sl.fbHalo.quaternion.copy(camera.quaternion);
+        sl.fbHalo.rotation.y -= sl.group.rotation.y;
+
+        const dz = Math.hypot(sl.x - state.explorerPos.x, sl.z - state.explorerPos.z);
+        if (dz < near1Dist) {
+          near2Dist = near1Dist;
+          near2Idx = near1Idx;
+          near1Dist = dz;
+          near1Idx = i;
+        } else if (dz < near2Dist) {
+          near2Dist = dz;
+          near2Idx = i;
+        }
+      }
+      const nearestIdxs = [near1Idx, near2Idx];
+      for (let k = 0; k < 2; k++) {
+        const sl = world.stoneLanterns[nearestIdxs[k]];
+        const pl = world.waymarkerLights[k];
+        pl.position.set(sl.x, sl.y, sl.z);
+        pl.color.setHex(CaveTextures.oklchToHex(0.80, 0.155, sl.hue));
+        pl.intensity = 0.45 * (0.90 + 0.10 * Math.sin(elapsed * 5.1 + sl.id));
+      }
+
+      // Real-time Puddle Light Reflections & Stalactite Water-Drop Ripples (12 puddles)
+      for (let i = 0; i < world.puddles.length; i++) {
+        const pd = world.puddles[i];
+        if (Math.abs(pd.z - camera.position.z) > 34.0) continue;
+
+        // (a) Dripping water droplet & expanding concentric ripple ring
+        const cycleU = ((elapsed + pd.dripOffset) % pd.dripPeriod) / pd.dripPeriod;
+        if (cycleU < 0.28) {
+          const fallT = cycleU / 0.28;
+          pd.dropMesh.visible = true;
+          pd.dropMesh.position.y = pd.dropStartY - (pd.dropStartY - pd.y) * (fallT * fallT);
+          pd.rippleMat.opacity = 0;
+        } else {
+          pd.dropMesh.visible = false;
+          const ripT = Math.min(1.0, (cycleU - 0.28) / 0.52);
+          const maxRip = Math.min(pd.rx, pd.rz) * 1.68;
+          const ripScale = 0.18 + ripT * maxRip;
+          pd.rippleRing.scale.set(ripScale, 1, ripScale);
+          pd.rippleMat.opacity = (1.0 - ripT) * (1.0 - ripT) * 0.48;
+        }
+
+        // Helper to place a mirrored light-reflection patch clamped inside puddle boundary
+        const placeReflection = (slotIdx, lx, lz, colR, colG, colB, baseAlpha, baseSize) => {
+          const patchObj = pd.reflectPatches[slotIdx];
+          const dist = Math.hypot(lx - pd.x, lz - pd.z);
+          if (baseAlpha <= 0.015 || dist > 7.5) {
+            patchObj.mesh.visible = false;
+            return;
+          }
+          const atten = Math.pow(1.0 - dist / 7.5, 1.35);
+          // Shift reflection gently toward light direction + specular camera pull + water shimmer
+          const shimmerX = Math.sin(elapsed * 4.4 + i * 1.7 + slotIdx) * 0.045;
+          const shimmerZ = Math.cos(elapsed * 3.8 - i * 1.3 + slotIdx) * 0.045;
+          let offX = (lx - pd.x) * 0.34 + (camera.position.x - pd.x) * 0.06 + shimmerX;
+          let offZ = (lz - pd.z) * 0.34 + shimmerZ;
+          const normRad = Math.hypot(offX / (pd.rx * 0.72), offZ / (pd.rz * 0.72));
+          if (normRad > 1.0) {
+            offX /= normRad;
+            offZ /= normRad;
+          }
+
+          patchObj.mesh.visible = true;
+          patchObj.mesh.position.set(pd.x + offX, pd.y + 0.003 + slotIdx * 0.0005, pd.z + offZ);
+          const stretch = 1.18 + 0.14 * Math.sin(elapsed * 5.2 + slotIdx + i);
+          patchObj.mesh.scale.set(baseSize, 1, baseSize * stretch);
+          patchObj.mat.color.setRGB(colR, colG, colB);
+          patchObj.mat.opacity = Math.min(0.66, baseAlpha * atten * (0.88 + 0.12 * Math.sin(elapsed * 6.3 + i)));
+        };
+
+        // Patch 0: Protagonist warm amber firefly lantern
+        placeReflection(
+          0,
+          lanternWorldPos.x,
+          lanternWorldPos.z,
+          amberRefCol.r,
+          amberRefCol.g,
+          amberRefCol.b,
+          0.56,
+          0.95 + state.lanternTierIndex * 0.14
+        );
+
+        // Patch 1: Closest twinkling yellow-green firefly within 7.5m
+        if (fireflySim.getBrightSwarmSample(pd.x, pd.z, 7.5, swarmReflectSample)) {
+          placeReflection(
+            1,
+            swarmReflectSample.x,
+            swarmReflectSample.z,
+            swarmReflectSample.r,
+            swarmReflectSample.g,
+            swarmReflectSample.b,
+            0.52 * swarmReflectSample.strength,
+            0.64
+          );
+        } else {
+          pd.reflectPatches[1].mesh.visible = false;
+        }
+
+        // Patch 2: Closest stone-lantern waymarker or charged gate crystal within 7.5m
+        let bestWayDist = 7.5;
+        let bestWayX = 0;
+        let bestWayZ = 0;
+        let bestWayHue = 76;
+        let bestWayAlpha = 0;
+        for (let w = 0; w < world.stoneLanterns.length; w++) {
+          const sl = world.stoneLanterns[w];
+          const wd = Math.hypot(sl.x - pd.x, sl.z - pd.z);
+          if (wd < bestWayDist) {
+            bestWayDist = wd;
+            bestWayX = sl.x;
+            bestWayZ = sl.z;
+            bestWayHue = sl.hue;
+            bestWayAlpha = 0.44;
+          }
+        }
+        for (let g = 0; g < GATE_META.length; g++) {
+          const gm = GATE_META[g];
+          const gd = Math.hypot(gm.x - pd.x, gm.z - pd.z);
+          if (gd < bestWayDist) {
+            bestWayDist = gd;
+            bestWayX = gm.x;
+            bestWayZ = gm.z;
+            bestWayHue = gm.hue;
+            bestWayAlpha = 0.34 + state.gateCharges[g] * 0.35;
+          }
+        }
+        wayColTmp.setHex(CaveTextures.oklchToHex(0.80, 0.16, bestWayHue));
+        placeReflection(2, bestWayX, bestWayZ, wayColTmp.r, wayColTmp.g, wayColTmp.b, bestWayAlpha, 0.78);
+
+        // Patch 3: Closest bioluminescent night-mushroom within 7.5m
+        let bestMushDist = 7.5;
+        let bestMushX = 0;
+        let bestMushZ = 0;
+        let foundMush = false;
+        for (let m = 0; m < world.mushCoords.length; m++) {
+          const mx = world.mushCoords[m][0];
+          const mz = world.mushCoords[m][1];
+          const md = Math.hypot(mx - pd.x, mz - pd.z);
+          if (md < bestMushDist) {
+            bestMushDist = md;
+            bestMushX = mx;
+            bestMushZ = mz;
+            foundMush = true;
+          }
+        }
+        placeReflection(3, bestMushX, bestMushZ, cyanRefCol.r, cyanRefCol.g, cyanRefCol.b, foundMush ? 0.40 : 0, 0.72);
+      }
+
+      // 8. Animate 18 Split-Rock Wall Cracks & 12 Translucent+Core Gems
       for (let i = 0; i < world.cracks.length; i++) {
         const c = world.cracks[i];
         if (state.crackRemaining[i] > 0) {
-          c.glowMat.emissiveIntensity = 0.75 + 0.45 * Math.sin(elapsed * 3.4 + c.pulsePhase);
+          const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.1 + c.pulsePhase);
+          c.glowMat.emissiveIntensity = 0.72 + 0.55 * pulse;
+          c.leakHaloMat.opacity = 0.36 + 0.38 * pulse;
         } else {
-          c.glowMat.emissiveIntensity += (0.12 - c.glowMat.emissiveIntensity) * dt * 4;
-          c.slitMesh.scale.setScalar(0.65);
+          c.glowMat.emissiveIntensity += (0.10 - c.glowMat.emissiveIntensity) * dt * 4;
+          c.leakHaloMat.opacity += (0.04 - c.leakHaloMat.opacity) * dt * 4;
+          c.slitMesh.scale.setScalar(0.68);
         }
       }
 
@@ -1277,12 +1624,14 @@
         const g = world.gems[i];
         if (g.collected) continue;
         g.mesh.rotation.y = elapsed * 1.4 + i;
-        g.mesh.position.y = Math.sin(elapsed * 2.6 + i) * 0.06;
+        g.mesh.position.y = Math.sin(elapsed * 2.6 + i) * 0.055;
         const revealed = state.gemStates[i] === 'GLINTING_REVEALED';
-        g.mat.emissiveIntensity = revealed ? 0.65 + 0.35 * Math.sin(elapsed * 4.5 + i) : 0.04;
+        const glint = 0.5 + 0.5 * Math.sin(elapsed * 4.5 + i);
+        g.mat.emissiveIntensity = revealed ? (0.28 + 0.24 * glint) : 0.03;
+        g.coreMat.emissiveIntensity = revealed ? (0.95 + 0.55 * glint) : 0.14;
       }
 
-      // 7. Animate 6 Creatures (Big Shadows, Squint Warning, Curled Seal, Raft Boarding & Parade Ring!)
+      // 9. Animate 6 Comical Creatures (Exact Individual Terrain Grounding, Shadows, Raft & Parade Ring!)
       for (let i = 0; i < 6; i++) {
         const cr = world.creatures[i];
         const cs = state.creatureStates[i];
@@ -1293,13 +1642,11 @@
         }
 
         if (cs === 'SHADOW_MYSTERY' || cs === 'SNEAKED_SLEEPING') {
-          // Looming comical shadow sways gently on the rock wall
           cr.silhouette.visible = true;
           const sway = Math.sin(elapsed * 2.1 + i) * 0.07;
           cr.silhouette.rotation.z = sway;
           cr.silhouette.scale.set(1.25 - exp * 0.35, 1.25 + Math.sin(elapsed * 2.8 + i) * 0.06, 1.25);
 
-          // If light-shy is being shone on (0.25 < exp < 1.0), wiggle ears/wings as clear non-verbal warning!
           if (cr.trait === 'LIGHT_SHY' && exp > 0.25) {
             const shake = Math.sin(elapsed * 28.0) * 0.25;
             cr.bodyGroup.rotation.z = shake;
@@ -1312,14 +1659,12 @@
             if (exp < 0.1) cr.squintWarningGiven = false;
           }
         } else if (cs === 'REVEALED_HAPPY') {
-          // Dissolve big spooky shadow and wave cheerfully!
           cr.silhouette.scale.multiplyScalar(0.86);
           if (cr.silhouette.scale.x < 0.08) cr.silhouette.visible = false;
           cr.bodyGroup.position.y = Math.abs(Math.sin(elapsed * 4.8 + i)) * 0.16;
           cr.bodyGroup.rotation.y = Math.sin(elapsed * 2.5) * 0.35;
         } else if (cs === 'STARTLED_SEALED') {
           cr.silhouette.visible = false;
-          // Fold ears / fern blanket over eyes in a cute shy ball
           cr.bodyGroup.scale.set(0.95, 0.76, 0.95);
           if (cr.parts.ears.length === 2) {
             cr.parts.ears[0].rotation.z = -0.85;
@@ -1330,17 +1675,15 @@
           const rank = state.friendsOrder.indexOf(i);
 
           if (state.terminalStateId === 'STATE_RAINBOW_PARADE_FINALE') {
-            // Festive circle dance around the Grand Crystal Altar!
             const ringAngle = elapsed * 0.75 + (rank / Math.max(1, state.friendsOrder.length)) * Math.PI * 2;
             const tx = Math.cos(ringAngle) * 3.15;
             const tz = -99.5 + Math.sin(ringAngle) * 3.15;
             cr.root.position.x += (tx - cr.root.position.x) * Math.min(1, dt * 4);
             cr.root.position.z += (tz - cr.root.position.z) * Math.min(1, dt * 4);
-            cr.root.position.y = 0.22;
+            cr.root.position.y = CaveWorld.getFloorHeight(cr.root.position.x, cr.root.position.z) + 0.18;
             cr.root.rotation.y = -ringAngle;
             cr.bodyGroup.position.y = Math.abs(Math.sin(elapsed * 5.5 + rank)) * 0.22 + cr.happyBounce * 0.35;
           } else if (state.onRaft) {
-            // Sit adorably around the edges of the wooden raft!
             const seat = world.raft.seatOffsets[rank % world.raft.seatOffsets.length];
             cr.root.position.set(
               world.raft.group.position.x + seat.x,
@@ -1350,18 +1693,17 @@
             cr.root.rotation.y = Math.PI;
             cr.bodyGroup.position.y = cr.happyBounce * 0.28;
           } else {
-            // Follow behind explorer in a waddling single-file parade!
             const trailIdx = Math.min(trailHistory.length - 1, (rank + 1) * 7);
             const tp = trailHistory[trailIdx];
             cr.root.position.x += (tp.x - cr.root.position.x) * Math.min(1, dt * 7.5);
             cr.root.position.z += (tp.z - cr.root.position.z) * Math.min(1, dt * 7.5);
-            cr.root.position.y = explorer.root.position.y;
+            // Ground each companion strictly to its OWN (x, z) floor/bridge height so zero companions float!
+            cr.root.position.y = computeWalkSurfaceY(state, world, cr.root.position.x, cr.root.position.z);
             cr.root.rotation.y = tp.yaw;
             const waddle = isMoving ? Math.abs(Math.sin(elapsed * 9.5 - rank * 0.9)) * 0.12 : 0;
             cr.bodyGroup.position.y = waddle + cr.happyBounce * 0.32;
           }
 
-          // Subtle wobble for the 3-high stacked Rock-Bear Cubs
           if (i === 4 && cr.parts.cubs.length === 3) {
             cr.parts.cubs[1].rotation.z = Math.sin(elapsed * 4.2) * 0.08;
             cr.parts.cubs[2].rotation.z = -Math.sin(elapsed * 4.2) * 0.14;
@@ -1369,17 +1711,19 @@
         }
       }
 
-      // 8. Animate 6 Gate Crystals, 6 Physical Route Gimmicks & 13-Crystal Grand Altar
+      // 10. Animate 6 Gate Crystal Shrines, 6 Physical Route Gimmicks & 13-Crystal Grand Altar
       for (let i = 0; i < 6; i++) {
         const gc = world.gateCrystals[i];
         const ch = state.gateCharges[i];
         const hue = gc.kind === 'SOLAR' ? 78 : 196;
-        gc.mat.emissive.setHex(CaveTextures.oklchToHex(0.55 + 0.25 * ch, 0.14, hue));
-        gc.mat.emissiveIntensity = 0.15 + ch * 0.95;
+        const emHex = CaveTextures.oklchToHex(0.58 + 0.24 * ch, 0.15, hue);
+        gc.mat.emissive.setHex(emHex);
+        gc.mat.emissiveIntensity = 0.10 + ch * 0.42;
+        gc.coreMat.emissive.setHex(CaveTextures.oklchToHex(0.76 + 0.14 * ch, 0.17, hue));
+        gc.coreMat.emissiveIntensity = 0.35 + ch * 1.15;
         gc.mesh.rotation.y = elapsed * (0.3 + ch * 0.9);
       }
 
-      // Smooth physical elevation / shutter sliding of the 6 route gimmicks
       const g = world.gimmicks;
       const targetB1 = state.routes.stage1StoneBridgeOpen ? -0.14 : -1.85;
       g.g1StoneBridge.group.position.y += (targetB1 - g.g1StoneBridge.group.position.y) * Math.min(1, dt * 4.5);
@@ -1408,84 +1752,69 @@
       const targetRainbow = state.routes.stage3RainbowSlopeOpen ? -0.10 : -3.4;
       g.g6RainbowSlope.group.position.y += (targetRainbow - g.g6RainbowSlope.group.position.y) * Math.min(1, dt * 4.0);
 
-      // Grand Crystal Cluster Resonance Modes (4 distinct visual states!)
       const altar = world.grandAltar;
       if (state.terminalStateId === 'STATE_SOLAR_GOLD_CROWN') {
         const pulse = 0.85 + 0.25 * Math.sin(elapsed * 3.0);
         const goldHex = CaveTextures.oklchToHex(0.80, 0.16, 78);
         altar.mainMat.emissive.setHex(goldHex);
-        altar.mainMat.emissiveIntensity = 1.25 * pulse;
+        altar.mainMat.emissiveIntensity = 0.45 * pulse;
+        altar.mainCoreMat.emissive.setHex(goldHex);
+        altar.mainCoreMat.emissiveIntensity = 1.45 * pulse;
         altar.light.color.setHex(goldHex);
-        altar.light.intensity = 4.6 * pulse;
+        altar.light.intensity = 5.4 * pulse;
         for (let i = 0; i < 12; i++) {
-          altar.subCrystals[i].mat.emissive.setHex(CaveTextures.oklchToHex(0.76, 0.15, 68 + (i % 3) * 10));
-          altar.subCrystals[i].mat.emissiveIntensity = 1.05;
+          const sHex = CaveTextures.oklchToHex(0.76, 0.15, 68 + (i % 3) * 10);
+          altar.subCrystals[i].mat.emissive.setHex(sHex);
+          altar.subCrystals[i].mat.emissiveIntensity = 0.38;
+          altar.subCrystals[i].coreMat.emissive.setHex(sHex);
+          altar.subCrystals[i].coreMat.emissiveIntensity = 1.25;
         }
       } else if (state.terminalStateId === 'STATE_MOON_SILENT_AURORA') {
         const moonHex = CaveTextures.oklchToHex(0.76, 0.14, 194);
         altar.mainMat.emissive.setHex(moonHex);
-        altar.mainMat.emissiveIntensity = 1.05 + 0.2 * Math.sin(elapsed * 1.8);
+        altar.mainMat.emissiveIntensity = 0.38 + 0.12 * Math.sin(elapsed * 1.8);
+        altar.mainCoreMat.emissive.setHex(moonHex);
+        altar.mainCoreMat.emissiveIntensity = 1.25 + 0.25 * Math.sin(elapsed * 1.8);
         altar.light.color.setHex(moonHex);
-        altar.light.intensity = 3.6;
+        altar.light.intensity = 4.2;
         for (let i = 0; i < 12; i++) {
           const h = 172 + Math.sin(elapsed * 1.4 + i * 0.5) * 28;
-          altar.subCrystals[i].mat.emissive.setHex(CaveTextures.oklchToHex(0.72, 0.14, h));
-          altar.subCrystals[i].mat.emissiveIntensity = 0.95;
+          const sHex = CaveTextures.oklchToHex(0.72, 0.14, h);
+          altar.subCrystals[i].mat.emissive.setHex(sHex);
+          altar.subCrystals[i].mat.emissiveIntensity = 0.32;
+          altar.subCrystals[i].coreMat.emissive.setHex(sHex);
+          altar.subCrystals[i].coreMat.emissiveIntensity = 1.15;
         }
       } else if (state.terminalStateId === 'STATE_RAINBOW_PARADE_FINALE') {
         const mainH = (elapsed * 48) % 360;
-        altar.mainMat.emissive.setHex(CaveTextures.oklchToHex(0.80, 0.165, mainH));
-        altar.mainMat.emissiveIntensity = 1.4;
+        const mHex = CaveTextures.oklchToHex(0.80, 0.165, mainH);
+        altar.mainMat.emissive.setHex(mHex);
+        altar.mainMat.emissiveIntensity = 0.50;
+        altar.mainCoreMat.emissive.setHex(mHex);
+        altar.mainCoreMat.emissiveIntensity = 1.55;
         altar.mainMesh.rotation.y = elapsed * 0.7;
         altar.light.color.setHex(CaveTextures.oklchToHex(0.82, 0.15, mainH));
-        altar.light.intensity = 5.4;
+        altar.light.intensity = 6.2;
         for (let i = 0; i < 12; i++) {
           const subH = (i * 30 + elapsed * 75) % 360;
-          altar.subCrystals[i].mat.emissive.setHex(CaveTextures.oklchToHex(0.76, 0.165, subH));
-          altar.subCrystals[i].mat.emissiveIntensity = 1.25;
+          const sHex = CaveTextures.oklchToHex(0.76, 0.165, subH);
+          altar.subCrystals[i].mat.emissive.setHex(sHex);
+          altar.subCrystals[i].mat.emissiveIntensity = 0.42;
+          altar.subCrystals[i].coreMat.emissive.setHex(sHex);
+          altar.subCrystals[i].coreMat.emissiveIntensity = 1.35;
           altar.subCrystals[i].mesh.position.y = 0.38 + Math.sin(elapsed * 3.6 + i * 0.52) * 0.18;
         }
       } else if (state.terminalStateId === 'STATE_OVERLOAD_SHUTTER_BLOCKED') {
-        const dimHex = CaveTextures.oklchToHex(0.28, 0.04, 250);
+        const dimHex = CaveTextures.oklchToHex(0.22, 0.03, 250);
         altar.mainMat.emissive.setHex(dimHex);
-        altar.mainMat.emissiveIntensity = 0.08;
-        altar.light.intensity = 0.18;
+        altar.mainMat.emissiveIntensity = 0.04;
+        altar.mainCoreMat.emissive.setHex(dimHex);
+        altar.mainCoreMat.emissiveIntensity = 0.08;
+        altar.light.intensity = 0.14;
       } else {
         altar.mainMesh.rotation.y = elapsed * 0.18;
       }
 
-      // 9. Dynamic 3D Perspective Camera Tracking & Stage Parallax (Never Fixed!)
-      let desiredCamX = state.explorerPos.x * 0.66 + (state.beamActive ? state.beamDirX * 1.15 : 0);
-      let desiredCamY = 4.25;
-      let desiredCamZ = state.explorerPos.z + 6.35;
-      let lookX = state.explorerPos.x * 0.82 + (state.beamActive ? state.beamDirX * 2.1 : 0);
-      let lookY = 0.95;
-      let lookZ = state.explorerPos.z - 2.3 + (state.beamActive ? state.beamDirZ * 1.8 : 0);
-
-      if (state.onRaft) {
-        // Stage 2 Lake: lower, dramatic water-reflection perspective
-        desiredCamY = 3.35;
-        desiredCamZ = state.explorerPos.z + 6.85;
-        lookY = 0.55;
-      } else if (state.explorerPos.z < -85.0) {
-        // Stage 3 Grand Altar Vista: pull back and tilt to frame the soaring 13-crystal cathedral cluster!
-        desiredCamY = 5.35;
-        desiredCamZ = state.explorerPos.z + 8.2;
-        lookY = 1.65;
-        lookZ = Math.min(lookZ, -97.5);
-      }
-
-      camera.position.x += (desiredCamX - camera.position.x) * Math.min(1, dt * 4.5);
-      camera.position.y += (desiredCamY - camera.position.y) * Math.min(1, dt * 4.0);
-      camera.position.z += (desiredCamZ - camera.position.z) * Math.min(1, dt * 4.8);
-      camera.lookAt(lookX, lookY, lookZ);
-
-      // Update stage-fitted shadow frustum anchor around explorer
-      dirLight.position.set(state.explorerPos.x + 5.5, 13.0, state.explorerPos.z + 8.0);
-      dirLight.target.position.set(state.explorerPos.x, 0, state.explorerPos.z - 2.0);
-      dirLight.target.updateMatrixWorld();
-
-      // Position initial hand-tap visual cue over Crack #0 until first tap/drag
       if (!firstGestureDone && gestureCue) {
         crackScreenProj.copy(world.cracks[0].worldPos);
         crackScreenProj.project(camera);
@@ -1568,42 +1897,72 @@ Case 4（明暗使い分け＆4色宝石・大行列コンプリート目標成�
       右ルートの「虹色の隠し結晶坂」が出現して開通し、1列行列だった仲間たちが大水晶の周囲半径3.15mの円陣ダンス隊形へ再配置され、13本の大水晶が七色プリズム回転発光し各仲間タップで合奏が鳴る。
 
 ================================================================================
-【2. 全マテリアル素材名・使用マップ（map／bumpMap／roughnessMap）対応表】
+【2. 全マテリアル素材名・使用マップ（map／normalMap／roughnessMap）対応表（v2 1対1完全登録）】
 --------------------------------------------------------------------------------
-素材名 (Material Key)    | 対象オブジェクト                         | map (解像度)              | bumpMap        | roughnessMap
-------------------------|------------------------------------------|---------------------------|----------------|---------------
-caveGround              | 3段階連続洞窟地面メッシュ                | caveGround.map (1024x1024)| 同一生成(1024) | 同一生成(1024)
-caveRock                | 洞窟岩壁・柱・鍾乳石65個・岩扉・割れ目枠 | caveRock.map (512x512)    | 同一生成(512)  | 同一生成(512)
-bridgeStone             | せり上がる石橋・黄金階段・祭壇台座・浮輪 | caveArchStone.map (512)   | 同一生成(512)  | 同一生成(512)
-raftWood                | 木組みのいかだ・可動オール・桟橋・丸太門 | woodPlank.map (512x512)   | 同一生成(512)  | 同一生成(512)
-lanternBrass            | ランタン真鍮蓋・底枠・取っ手リング       | agedBrass.map (512x512)   | 同一生成(512)  | 同一生成(512)
-lanternGlass            | ランタンガラス瓶（Physical・環境反射）   | glassCrystal.map (512)    | 同一生成(512)  | 同一生成(512)
-lakeWater               | 地底湖反射水面メッシュ（Physical）       | waterRipple.map (512x512) | 同一生成(512)  | 同一生成(512)
-backpackCloth           | 光る膨張リュック本体（布織り＋内部発光） | backpackCloth.map (512)   | 同一生成(512)  | 同一生成(512)
-explorerCloak           | 探検家のマント服（Lathe回転体）          | cloakCloth.map (512x512)  | 同一生成(512)  | 同一生成(512)
-explorerHat             | 探検家の丸つば帽子・リュック蓋・くちばし | hatCloth.map (512x512)    | 同一生成(512)  | 同一生成(512)
-explorerSkin            | 探検家の顔・手・モグラ鼻先               | explorerSkin.map (512)    | 同一生成(512)  | 同一生成(512)
-eyeDark                 | 探検家と生きもの6種の瞳                  | caveRock.map (512x512)    | 同一生成(512)  | 同一生成(512)
-gemAmber                | 琥珀トパーズ宝石3個・リュック装着石・坂  | gemAmber.map (512x512)    | 同一生成(512)  | 同一生成(512)
-gemEmerald              | 翠エメラルド宝石3個・リュック装着石・坂  | gemEmerald.map (512x512)  | 同一生成(512)  | 同一生成(512)
-gemSapphire             | 蒼サファイア宝石3個・リュック装着石・坂  | gemSapphire.map (512x512) | 同一生成(512)  | 同一生成(512)
-gemRose                 | 桃クォーツ宝石3個・リュック装着石・坂    | gemRose.map (512x512)     | 同一生成(512)  | 同一生成(512)
-gateCrystalBase         | 分岐ゲート水晶6基＋大水晶群13本（計19本）| crystalNeutral.map (512)  | 同一生成(512)  | 同一生成(512)
-mushroomCapRed          | ぽっちゃりモグラの丸傘キノコ帽子         | mushroomCap.map (512x512) | 同一生成(512)  | 同一生成(512)
-nightMushroomBiolum     | 夜光丸傘キノコ18株・月影の浮石橋5基      | nightMushroom.map (512)   | 同一生成(512)  | 同一生成(512)
-glowMoss                | 発光苔18株・カワウソ水草髪・シダ葉毛布   | glowMoss.map (512x512)    | 同一生成(512)  | 同一生成(512)
-creatureMole            | 生きもの① ぽっちゃりモグラ本体          | moleFur.map (512x512)     | 同一生成(512)  | 同一生成(512)
-creatureRabbitLizard    | 生きもの② 垂れ耳ウサギトカゲ本体・耳・尾| rabbitLizard.map (512)    | 同一生成(512)  | 同一生成(512)
-creatureFrog            | 生きもの③ 軽石浮き輪の大ガエル本体      | frogSkin.map (512x512)    | 同一生成(512)  | 同一生成(512)
-creatureOtter           | 生きもの④ 水草カツラのカワウソ本体      | otterFur.map (512x512)    | 同一生成(512)  | 同一生成(512)
-creatureRockBear        | 生きもの⑤ 3匹肩車の小グマ岩精霊トリオ   | rockBear.map (512x512)    | 同一生成(512)  | 同一生成(512)
-creatureOwlSquirrel     | 生きもの⑥ シダ葉毛布のフクロウモモンガ  | owlSquirrel.map (512x512) | 同一生成(512)  | 同一生成(512)
-fireflyGlow             | Taichi粒子ほたる360個体＋ビン内ほたる36匹| gemAmber.map (512x512)    | 同一生成(512)  | 同一生成(512)
-fireflyWing             | ビン内ほたる36匹の双葉羽メッシュ         | glassCrystal.map (512)    | 同一生成(512)  | 同一生成(512)
-crackGlow               | 壁・岩柱の割れ目18か所の内部発光スリット | gemAmber.map (512x512)    | 同一生成(512)  | 同一生成(512)
-shadowSilhouette        | 大きな影6体の投影シルエットメッシュ      | caveRock.map (512x512)    | 同一生成(512)  | 同一生成(512)
+素材名 (Material Key)    | 対象オブジェクト                                   | map (解像度)                   | normalMap (Sobel) | roughnessMap
+------------------------|----------------------------------------------------|--------------------------------|-------------------|---------------
+caveGround              | 3段階連続洞窟ベース土・砂礫・苔泥地面メッシュ      | caveGround.map (1024x1024)     | 同一生成(1024)    | 同一生成(1024)
+caveRock                | 大岩塊44・中景岩棚52・横断アーチ48・ガレ石110・岩扉 | caveRock.map (1024x1024)       | 同一生成(1024)    | 同一生成(1024)
+caveCeiling             | 3段階連続3D彫刻天井ドーム＆後陣岸壁（頂点AO付）    | caveRock.map (1024x1024)       | 同一生成(1024)    | 同一生成(1024)
+flagstone               | 不規則多角形ベベル立体石畳300枚・カワウソ丸石       | flagstone.map (512x512)        | 同一生成(512)     | 同一生成(512)
+bridgeStone             | 石灯籠道標8基・結晶灯籠台座6基・石橋・黄金階段・台座| caveArchStone.map (512x512)    | 同一生成(512)     | 同一生成(512)
+wetDripstone            | 濡れた縦溝鍾乳石56クラスタ・石筍26基・落下水滴12個  | wetDripstone.map (512x512)     | 同一生成(512)     | 同一生成(512)
+creviceVoid             | 割れ目18か所の暗黒奥穴・第2段階岩柱の喫水濡れ縁     | caveRock.map (1024x1024)       | 同一生成(1024)    | 同一生成(1024)
+raftWood                | 丸太いかだ・可動オール・桟橋2基・3連丸太門          | woodPlank.map (512x512)        | 同一生成(512)     | 同一生成(512)
+woodEndGrain            | いかだ丸太・桟橋杭・丸太門の年輪木口断面            | woodEndGrain.map (256x256)     | 同一生成(256)     | 同一生成(256)
+ropeHemp                | いかだ・桟橋・丸太門の麻縄結束バンド・ブーツ靴紐    | ropeHemp.map (256x256)         | 同一生成(256)     | 同一生成(256)
+lakeWater               | 第2段階地底湖反射水面メッシュ（Physical）           | waterRipple.map (512x512)      | 同一生成(512)     | 同一生成(512)
+puddleWater             | 中景の鏡面反射水たまり12か所（Physical clearcoat）  | puddleWater.map (512x512)      | 同一生成(512)     | 同一生成(512)
+lanternBrass            | ランタン鍛造真鍮煙突蓋・保護枠・底・ツル・各バックル| agedBrass.map (512x512)        | 同一生成(512)     | 同一生成(512)
+lanternGlass            | ランタン吹きガラス瓶（Physical・高環境反射）        | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
+backpackCloth           | 12スロット膨張リュック本体（厚手ウール織り）        | woolCloth.map (512x512)        | 同一生成(512)     | 同一生成(512)
+explorerCloak           | 主人公の藍青フレアポンチョ＆左右上腕袖              | woolCloth.map (512x512)        | 同一生成(512)     | 同一生成(512)
+explorerScarf           | 主人公の茜テラコッタ綾織りマフラー＆揺れるマフラー端| twillCloth.map (512x512)       | 同一生成(512)     | 同一生成(512)
+explorerTunic           | 主人公の生成りリネン内裾・ポンチョ縁取り・袖口・靴下| woolCloth.map (512x512)        | 同一生成(512)     | 同一生成(512)
+explorerPants           | 主人公のオリーブトープ半ズボン                      | woolCloth.map (512x512)        | 同一生成(512)     | 同一生成(512)
+explorerHat             | 主人公のマスタードフェルト帽子・フクロウくちばし    | woolCloth.map (512x512)        | 同一生成(512)     | 同一生成(512)
+explorerLeather         | オイルドレザー帽子帯・腰ベルト・肩紐・リュック蓋・靴| oiledLeather.map (512x512)     | 同一生成(512)     | 同一生成(512)
+darkSole                | 革ブーツのラグ靴底・生きものの鼻先                  | oiledLeather.map (512x512)     | 同一生成(512)     | 同一生成(512)
+explorerHair            | 主人公の立体栗毛ボブ毛束・前髪・サイド髪・可動眉    | hairStrands.map (512x512)      | 同一生成(512)     | 同一生成(512)
+explorerSkin            | 主人公の顔・耳・鼻・まぶた・左右前腕・握り手・モグラ| explorerSkin.map (512x512)     | 同一生成(512)     | 同一生成(512)
+explorerBlush           | 主人公および生きもの6種の頬の赤み                   | explorerSkin.map (512x512)     | 同一生成(512)     | 同一生成(512)
+eyeDark                 | 主人公および生きもの6種の艶黒瞳（Physical）         | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
+gemAmber                | 琥珀宝石外殻・リュック装着石・王冠・虹坂（半透明）  | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
+gemEmerald              | 翠エメラルド宝石外殻・リュック装着石・虹坂（半透明）| glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
+gemSapphire             | 蒼サファイア宝石外殻・リュック装着石・虹坂（半透明）| glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
+gemRose                 | 桃クォーツ宝石外殻・リュック装着石・虹坂（半透明）  | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
+gateCrystalBase         | ゲート水晶6基＋大水晶群13本の半透明外殻（計19本）   | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
+crystalInnerCore        | 宝石12個・水晶19本・虹坂の内部屈折発光コア結晶      | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
+distantCrystalSpire     | 第3段階背景奥の遠景巨大水晶柱18本（Physical半透明） | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
+stoneLanternEmber       | 石灯籠道標（琥珀種火）の火袋内部結晶コア            | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
+stoneLanternJadeEmber   | 石灯籠道標（翠種火）の火袋内部結晶コア              | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
+mushroomCapRed          | ぽっちゃりモグラの斑点キノコ傘上面                  | spottedSkin.map (512x512)      | 同一生成(512)     | 同一生成(512)
+mushroomGillsCream      | ぽっちゃりモグラのキノコ傘裏の放射ヒダ              | mushroomGills.map (512x512)    | 同一生成(512)     | 同一生成(512)
+nightMushroomCapTop     | 夜光キノコ18株の暗色斑点傘上面皮膜（Physical）      | spottedSkin.map (512x512)      | 同一生成(512)     | 同一生成(512)
+nightMushroomBiolum     | 夜光キノコ18株の青緑発光傘裏ヒダ＆柄・浮石橋下部根  | mushroomGills.map (512x512)    | 同一生成(512)     | 同一生成(512)
+glowMoss                | 発光苔18株・石灯籠苔・カワウソ海藻髪・シダ葉翼      | furGrain.map (512x512)         | 同一生成(512)     | 同一生成(512)
+creatureMole            | 生きもの① ぽっちゃりモグラ起毛ボディ               | furGrain.map (512x512)         | 同一生成(512)     | 同一生成(512)
+creatureCreamFur        | 生きもの各個体のクリーム色腹当て・胸毛・鼻口部      | furGrain.map (512x512)         | 同一生成(512)     | 同一生成(512)
+creatureRabbitLizard    | 生きもの② 垂れ耳ウサギトカゲ本体・葉状耳・尾       | explorerSkin.map (512x512)     | 同一生成(512)     | 同一生成(512)
+creatureFrog            | 生きもの③ 大ガエルの湿った両生類肌（clearcoat）    | spottedSkin.map (512x512)      | 同一生成(512)     | 同一生成(512)
+pumiceRing              | 大ガエルの気泡凹凸付き軽石浮き輪                    | pumiceStone.map (512x512)      | 同一生成(512)     | 同一生成(512)
+creatureOtter           | 生きもの④ カワウソの起毛ボディ・手・尾             | furGrain.map (512x512)         | 同一生成(512)     | 同一生成(512)
+creatureRockBear        | 生きもの⑤ 3段肩車小グマトリオの起毛ボディ・耳・前足| furGrain.map (512x512)         | 同一生成(512)     | 同一生成(512)
+creatureOwlSquirrel     | 生きもの⑥ フクロウモモンガ起毛ボディ・飾り羽耳・尾 | furGrain.map (512x512)         | 同一生成(512)     | 同一生成(512)
+fireflyGlow             | ほたる予備発光メッシュ                              | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
+fireflyWing             | ランタン瓶内ほたる36匹の半透明双葉羽（Physical）    | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
+crackGlow               | 割り岩の割れ目18か所の稲妻状発光亀裂メッシュ        | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
+shadowSilhouette        | 大きな影6体の投影シルエットメッシュ                 | caveRock.map (1024x1024)       | 同一生成(1024)    | 同一生成(1024)
 --------------------------------------------------------------------------------
-（補助エフェクト用非PBR透過デカール：contactShadow＝接地部放射グラデーション接触影AO、
-  lanternBeamCone＝照射光束ボリュームコーン、skyVault＝遠景天球OKLCH縦グラデーション）
+（非PBR発光・透過・反射エフェクト専用マテリアル：
+  fireflyCore＝ほたる360個体の白飛び防止黄緑中心核、
+  fireflyHalo＝ほたる360個体＋瓶内36匹＋石灯籠＋割れ目の128x128指数減衰黄緑加算ハロ、
+  fireflyTrail＝ほたる1,440セグメントの64x128紡錘形黄緑加算移動軌跡、
+  eyeCatchlight＝主人公と生きもの6種の白い瞳キャッチライト球、
+  puddleReflectGlow＝水たまり12か所の実時間水面反転グロー（128x128加算デカール）、
+  puddleRippleRing＝水滴落下波紋＆喫水線水紋リング（128x128）、
+  puddleWetRim＝水たまり外周0.28mの濡れ縁暗化デカール（256x256, polygonOffset付）、
+  contactShadow＝起伏床追従・polygonOffset付き接地接触影AO（256x256）、
+  lanternBeamCone＝照射光束ボリュームコーン、skyVault＝深淵フォールバック背景64x512）
 ================================================================================
 */
