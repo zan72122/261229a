@@ -1,17 +1,16 @@
 /* global THREE, CaveTextures */
 /**
  * js/fireflies.js
- * v2 Visual Overhaul — Genji-Firefly Bioluminescent Swarm, Billboard Halos & Motion Trails
+ * v3 Visual Overhaul — Genji-Firefly Bioluminescent Swarm, Midground Cluster Guidance & Motion Trails
  * - 360 3D firefly particles advected through a divergence-free 3D curl-noise Eulerian flow grid
  *   (G2P trilinear velocity sampling + wingbeat micro-flutter + lantern phase resonance).
  * - Multi-scale depth & size hierarchy (baseSize 0.55..1.60), yellow-green bioluminescent hues
- *   (OKLCH 124°..138° chartreuse-emerald, 112°..124° warm resonance), and Genji-botaru asymmetric
+ *   (OKLCH 124°..138° chartreuse-emerald, 114°..124° warm resonance), and Genji-botaru asymmetric
  *   breathing waveform (slow rise -> lingering glow -> dark resting ember).
- * - Dual-layer light rendering: 0.036m non-clipping core sphere + 0.22m..0.72m camera-billboarded
- *   exponential radial yellow-green halo (360 instances) + 4-segment camera-aligned motion-trail
- *   ribbons (1,440 instances, K=5 history ring buffer at 0.035s intervals).
+ * - Midground-to-far-midground spatial guidance: perspective halo distance compensation (12..28m+)
+ *   and `getForwardBandClusters(explorerZ, outBands)` driving 3 real-time forward swarm PointLights.
  * - 36 physical 3D fireflies inside the glass lantern jar, each with thorax, glowing abdomen,
- *   flapping twin wings, and an 0.085m additive yellow-green inner halo.
+ *   flapping twin wings, and an 0.088m additive yellow-green inner halo.
  */
 (function (global) {
   'use strict';
@@ -57,7 +56,7 @@
       this.phase = new Float32Array(PARTICLE_COUNT);     // normalized [0..1) cycle offset
       this.period = new Float32Array(PARTICLE_COUNT);    // 2.4s .. 4.6s
       this.baseSize = new Float32Array(PARTICLE_COUNT);  // 0.55 .. 1.60
-      this.hue = new Float32Array(PARTICLE_COUNT);       // OKLCH 112° .. 138°
+      this.hue = new Float32Array(PARTICLE_COUNT);       // OKLCH 114° .. 138°
       this.flapFreq = new Float32Array(PARTICLE_COUNT);  // 5.5 .. 7.5 Hz
       this.lum = new Float32Array(PARTICLE_COUNT);       // current brightness [0.06..1.0]
 
@@ -74,7 +73,7 @@
       this.histX = new Float32Array(PARTICLE_COUNT * HIST_K);
       this.histY = new Float32Array(PARTICLE_COUNT * HIST_K);
       this.histZ = new Float32Array(PARTICLE_COUNT * HIST_K);
-      this.histHead = 0; // points to most recently recorded snapshot slot [0..HIST_K-1]
+      this.histHead = 0;
       this._trailAccum = 0;
 
       this._initParticles();
@@ -99,10 +98,13 @@
         const h2 = Math.abs(Math.cos(i * 78.233 + 0.9));
         const h3 = Math.abs(Math.sin(i * 43.123 + 2.4));
 
-        // Keep particles well inside cavern corridor & midground sightlines
-        const x = (Math.sin(i * 12.9898) * 0.5) * 10.6;
-        const y = 0.55 + h2 * 3.65;
-        const z = 7.2 - stageFrac * 112.0;
+        // Concentrate particles inside cavern corridor & forward sightlines
+        const x = (Math.sin(i * 12.9898) * 0.5) * 9.8;
+        const y = 0.58 + h2 * 3.45;
+        // Dense forward midground population right from game start (Z = +7.2 .. -24.0) + full 3-stage span
+        const z = i < 96
+          ? (7.2 - (i / 96) * 33.0)
+          : (6.5 - stageFrac * 112.5);
 
         this.px[i] = x;
         this.py[i] = y;
@@ -113,9 +115,8 @@
         this.vz[i] = Math.sin(i * 7.3) * 0.36;
 
         this.phase[i] = (i * 0.6180339887) % 1.0;
-        this.period[i] = 2.4 + h1 * 2.2; // 2.4s .. 4.6s individual breathing cycle
+        this.period[i] = 2.4 + h1 * 2.2;
 
-        // 3-tier size distribution: distant small (0.55..0.75), medium (0.86..1.14), foreground large (1.26..1.60)
         if (i % 5 === 0) {
           this.baseSize[i] = 1.26 + h3 * 0.34;
         } else if (i % 3 === 0) {
@@ -151,7 +152,7 @@
       this.swarmMesh.receiveShadow = false;
       this.swarmMesh.frustumCulled = false;
 
-      // 2. Camera-facing additive radial yellow-green halo (0.22m .. 0.72m diameter)
+      // 2. Camera-facing additive radial yellow-green halo
       const haloGeo = new THREE.PlaneGeometry(1.0, 1.0);
       this.haloMesh = new THREE.InstancedMesh(haloGeo, this.materials.fireflyHalo, PARTICLE_COUNT);
       this.haloMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -202,7 +203,6 @@
     }
 
     _buildJarFireflyUnits() {
-      // 36 physical 3D fireflies inside the explorer's glass jar with glowing abdomen + 0.085m yellow-green halo
       this.jarUnits = [];
       const abdomenGeo = new THREE.SphereGeometry(0.021, 16, 12);
       abdomenGeo.scale(0.92, 0.92, 1.25);
@@ -213,7 +213,7 @@
 
       for (let i = 0; i < JAR_MAX_FIREFLIES; i++) {
         const unit = new THREE.Group();
-        const hue = 114 + (i % 7) * 3.4; // layered golden-chartreuse to soft yellow-green inside glass
+        const hue = 114 + (i % 7) * 3.4;
         const coreMat = new THREE.MeshBasicMaterial({
           color: CaveTextures.oklchToHex(0.88, 0.21, hue),
           toneMapped: false
@@ -291,7 +291,6 @@
       const rSq = maxRadius * maxRadius;
       let bestScore = 0.0;
       let bestIdx = -1;
-      // Stride 3 scan across 360 particles (120 checks = <0.003ms per puddle)
       for (let i = 0; i < PARTICLE_COUNT; i += 3) {
         const lum = this.lum[i];
         if (lum < 0.18) continue;
@@ -315,6 +314,71 @@
       outSample.g = this.colG[bestIdx];
       outSample.b = this.colB[bestIdx];
       return true;
+    }
+
+    /**
+     * Single-pass luminance-weighted centroid & activity sampler across 3 forward midground Z bands:
+     *   Band 0 (near-midground): [explorerZ - 10.5, explorerZ - 4.5]
+     *   Band 1 (midground):      [explorerZ - 18.5, explorerZ - 10.5]
+     *   Band 2 (far-midground):  [explorerZ - 28.5, explorerZ - 18.5]
+     */
+    getForwardBandClusters(explorerZ, outBands) {
+      const z0Max = explorerZ - 4.5;
+      const z0Min = explorerZ - 10.5;
+      const z1Min = explorerZ - 18.5;
+      const z2Min = explorerZ - 28.5;
+
+      let sx0 = 0, sy0 = 0, sz0 = 0, sw0 = 0;
+      let sx1 = 0, sy1 = 0, sz1 = 0, sw1 = 0;
+      let sx2 = 0, sy2 = 0, sz2 = 0, sw2 = 0;
+
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        const z = this.pz[i];
+        if (z > z0Max || z < z2Min) continue;
+        const lum = this.lum[i];
+        if (lum < 0.08) continue;
+        const x = this.px[i];
+        if (Math.abs(x) > 5.4) continue;
+        const w = lum * this.baseSize[i];
+        const y = this.renderY[i];
+
+        if (z >= z0Min) {
+          sx0 += x * w;
+          sy0 += y * w;
+          sz0 += z * w;
+          sw0 += w;
+        } else if (z >= z1Min) {
+          sx1 += x * w;
+          sy1 += y * w;
+          sz1 += z * w;
+          sw1 += w;
+        } else {
+          sx2 += x * w;
+          sy2 += y * w;
+          sz2 += z * w;
+          sw2 += w;
+        }
+      }
+
+      const writeBand = (slot, sx, sy, sz, sw, midZ) => {
+        const b = outBands[slot];
+        if (sw > 0.25) {
+          b.x = sx / sw;
+          b.y = sy / sw;
+          b.z = sz / sw;
+          b.activity = Math.min(1.0, sw / 4.5);
+        } else {
+          b.x = 0.0;
+          b.y = 1.8;
+          b.z = Math.max(-108.0, midZ);
+          b.activity = 0.25;
+        }
+      };
+
+      writeBand(0, sx0, sy0, sz0, sw0, explorerZ - 7.5);
+      writeBand(1, sx1, sy1, sz1, sw1, explorerZ - 14.5);
+      writeBand(2, sx2, sy2, sz2, sw2, explorerZ - 23.5);
+      return outBands;
     }
 
     _updateFlowGrid(time, centerZ) {
@@ -410,7 +474,6 @@
       const clampedDt = Math.min(0.05, Math.max(0.001, dt));
       this._updateFlowGrid(time, lanternWorldPos.z);
 
-      // Advance ring-buffer trail timer (0.035s intervals)
       this._trailAccum += clampedDt;
       let recordHistorySnap = false;
       if (this._trailAccum >= TRAIL_SAMPLE_DT) {
@@ -459,10 +522,8 @@
         this._sampleGridVelocity(x, y, z, flowVel);
 
         if (this.mode[i] === 1) {
-          // Burst homing arc from tapped wall crack into glass lantern jar!
           this.burstTimer[i] -= clampedDt;
           const pull = 13.0 / (dist * 0.34 + 0.24);
-          // Add slight tangential spiral so incoming fireflies paint graceful curved light arcs
           const arcSwirl = 2.8 / (dist + 0.4);
           vx += ((dx / dist) * pull + (-dz / dist) * arcSwirl + flowVel.x * 0.5 - vx * 2.3) * clampedDt;
           vy += ((dy / dist) * pull + 0.75 - vy * 2.3) * clampedDt;
@@ -503,12 +564,13 @@
         if (x < -7.2) { x = -7.2; vx = Math.abs(vx) * 0.5; }
         if (x > 7.2) { x = 7.2; vx = -Math.abs(vx) * 0.5; }
 
+        // Extended forward recycle range (-30 .. -48m ahead) so midground/far-midground always stay populated
         let recycled = false;
-        if (this.mode[i] === 0 && z > lanternWorldPos.z + 22) {
-          z = lanternWorldPos.z - 22 - (i % 16);
+        if (this.mode[i] === 0 && z > lanternWorldPos.z + 18) {
+          z = lanternWorldPos.z - 30 - (i % 18);
           recycled = true;
-        } else if (this.mode[i] === 0 && z < -110) {
-          z = lanternWorldPos.z + 13;
+        } else if (this.mode[i] === 0 && z < -111) {
+          z = lanternWorldPos.z + 12;
           recycled = true;
         }
 
@@ -519,7 +581,6 @@
         this.vy[i] = vy;
         this.vz[i] = vz;
 
-        // Wingbeat vertical micro-flutter (amplitude 0.035m, 5.5..7.5Hz)
         const flutterY = Math.sin(time * this.flapFreq[i] * Math.PI * 2 + i * 1.73) * 0.035;
         const ry = y + flutterY;
         this.renderY[i] = ry;
@@ -533,15 +594,12 @@
           this.histZ[slot] = z;
         }
 
-        // Gentle Kuramoto-style phase resonance when close to lantern
         if (dist < lanternRadius && this.mode[i] !== 1) {
           const localCycle = ((time / this.period[i]) + this.phase[i]) % 1.0;
           const phaseDiff = Math.sin((sharedResonanceCycle - localCycle) * Math.PI * 2);
           this.phase[i] = (this.phase[i] + phaseDiff * 0.075 * clampedDt + 1.0) % 1.0;
         }
 
-        // Genji-firefly asymmetric bioluminescent rhythm:
-        // u < 0.62 -> slow rise & lingering glow; u >= 0.62 -> quiet dark resting ember (0.06)
         const u = (((time / this.period[i]) + this.phase[i]) % 1.0 + 1.0) % 1.0;
         let lum;
         let burstMult = 1.0;
@@ -558,17 +616,19 @@
         const bSize = this.baseSize[i];
         const nearBoost = dist < lanternRadius * 1.35 ? 1.12 : 0.94;
 
-        // Core sphere matrix & color
+        // Core sphere matrix
         const coreScale = bSize * (0.45 + 0.68 * lum) * (this.mode[i] === 1 ? 1.3 : 1.0);
         dummyCore.position.set(x, ry, z);
         dummyCore.scale.setScalar(coreScale);
         dummyCore.updateMatrix();
         dummyCore.matrix.toArray(coreMatArr, i * 16);
 
-        // Billboard halo matrix (diameter 0.22m .. 0.72m+)
+        // Billboard halo matrix with midground/far-midground distance visibility compensation (12m..28m+, cap 1.05m)
+        const camDist = Math.hypot(x - camPosX, ry - camPosY, z - camPosZ);
+        const distVisScale = 1.0 + Math.min(0.65, Math.max(0.0, camDist - 12.0) * 0.032);
         const sizeNorm = Math.max(0, Math.min(1, (bSize - 0.55) / 1.05));
         const ambientDiam = 0.22 + 0.50 * (0.42 * sizeNorm + 0.58 * lum) * (nearBoost > 1.0 ? 1.0 : 0.92);
-        const haloDiam = Math.min(0.72, Math.max(0.22, ambientDiam)) * burstMult;
+        const haloDiam = Math.min(1.05, Math.min(0.72, Math.max(0.22, ambientDiam)) * distVisScale * burstMult);
         dummyHalo.position.set(x, ry, z);
         dummyHalo.scale.set(haloDiam, haloDiam, 1.0);
         dummyHalo.updateMatrix();
@@ -578,7 +638,6 @@
         const coreBright = 0.22 + 0.88 * lum;
         const haloBright = lum * (this.mode[i] === 1 ? 1.25 : 0.96);
         if (coreColArr) {
-          // Slight warm white-chartreuse core center lift at peak luminescence, never clipping halo
           coreColArr[cOff] = Math.min(1.0, this.colR[i] * coreBright + lum * 0.14);
           coreColArr[cOff + 1] = Math.min(1.0, this.colG[i] * coreBright + lum * 0.16);
           coreColArr[cOff + 2] = Math.min(1.0, this.colB[i] * coreBright + lum * 0.06);
@@ -589,7 +648,7 @@
           haloColArr[cOff + 2] = this.colB[i] * haloBright;
         }
 
-        // Build 4 camera-facing motion-trail ribbon segments from live head -> K=5 ring buffer
+        // Build 4 camera-facing motion-trail ribbon segments
         const hBase = i * HIST_K;
         let ax0 = x;
         let ay0 = ry;
@@ -609,13 +668,11 @@
           const segLenSq = sdx * sdx + sdy * sdy + sdz * sdz;
 
           if (lum < 0.09 || segLenSq < 0.000025 || segLenSq > 9.0) {
-            // Cull stationary/dark/teleported trail segment cleanly
             for (let zIdx = 0; zIdx < 15; zIdx++) trailMatArr[mOff + zIdx] = 0;
             trailMatArr[mOff + 15] = 1;
           } else {
             const segLen = Math.sqrt(segLenSq);
             const invSeg = 1.0 / segLen;
-            // Ribbon longitudinal +Y axis U along velocity segment
             const ux = sdx * invSeg;
             const uy = sdy * invSeg;
             const uz = sdz * invSeg;
@@ -624,12 +681,10 @@
             const my = 0.5 * (ay0 + by1);
             const mz = 0.5 * (az0 + bz1);
 
-            // View vector V from midpoint to camera
             const vxCam = camPosX - mx;
             const vyCam = camPosY - my;
             const vzCam = camPosZ - mz;
 
-            // Side vector R = normalize(cross(U, V))
             let rx = uy * vzCam - uz * vyCam;
             let ryVec = uz * vxCam - ux * vzCam;
             let rz = ux * vyCam - uy * vxCam;
@@ -638,12 +693,10 @@
             ryVec /= rLen;
             rz /= rLen;
 
-            // Normal N = cross(R, U)
             const nx = ryVec * uz - rz * uy;
             const ny = rz * ux - rx * uz;
             const nz = rx * uy - ryVec * ux;
 
-            // Width tapers 0.070m -> 0.018m; stretch slightly for seamless overlap between segments
             const segFrac = s / TRAIL_SEGS;
             const width = (0.072 - segFrac * 0.054) * bSize * (this.mode[i] === 1 ? 1.45 : 1.0);
             const length = segLen * 1.38 + 0.032;
