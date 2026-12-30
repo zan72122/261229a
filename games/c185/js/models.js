@@ -1,18 +1,26 @@
 /**
  * js/models.js
- * High-Craft True-3D Geometry Builders (Three.js r128 compatible, zero CapsuleGeometry):
- * - Plank-directional grain UVs (applyPlankUVs) & organic sculpted meshes
- * - Multi-plank workbench counter (4 top planks, 12 tongue-and-groove vertical slats, dark toe-kick)
- * - 6 Open slatted market crates lined with dark burlap & 7-item bountiful piles
- * - 6 Distinctly colored & sculpted Animal Rigs (legs, tails, glossy eyes, brows, 2-state mouths)
- * - 2-layer Courtyard & Rolling Meadow terrain, Stepping-stone forest path, Grass tufts, Leaves
- * - Non-grid organic Woodland with root flares, crooked forked trunks, asymmetric foliage & distant Hills/Clouds
- * - Detailed Stage 1 Stall (4 posts, braces, sagging scalloped awning, lanterns), Stage 2 Brick Bistro, Stage 3 Royal Hall
+ * High-Craft True-3D Geometry Builders (Three.js r128 compatible, zero CapsuleGeometry) — v3 Visual Upgrade:
+ * - Fixed smooth-normal + vertex-color geometry merger (computeVertexNormals BEFORE toNonIndexed!)
+ * - 3 Natural Broadleaf Woodland Tree Architectures (curved CatmullRom primary/secondary limbs & baked vertex AO)
+ * - Multi-layered Woodland Shrubs (5 asymmetric leaf mounds + 16 protruding 3D pointed leaf blades + 3-tier vertex colors)
+ * - Compact Honey-Pine Tabletop Easel Photo Stand with 3D Miniature Camera, Hemp Twine, Clothespins & 6 Polaroids
+ * - Rolled Bead-Rim Hammered Copper Pot with Darkened Inner Wall Vertex Colors & Opaque Deep Soup
+ * - Expanded Stage 1 Awning & Stage 2 Arched Windows/Eave with Under-Roof Sky-Occlusion & Rounded-Rect SDF Contact AO
  */
 (function (root) {
   'use strict';
 
   const TEX = root.HentekoTextures;
+  let cachedFallbackAoMat = null;
+
+  function getFallbackAoMat(aoMat) {
+    if (aoMat) return aoMat;
+    if (!cachedFallbackAoMat && TEX && TEX.createContactAOMaterial) {
+      cachedFallbackAoMat = TEX.createContactAOMaterial();
+    }
+    return cachedFallbackAoMat;
+  }
 
   // Deterministic PRNG for model placement & organic vertex sculpting
   function makeRng(seed) {
@@ -23,11 +31,80 @@
     };
   }
 
-  // Merge multiple non-indexed/indexed BufferGeometries with position, normal, uv into one single BufferGeometry
+  function ensureVertexColors(geometry, r, g, b) {
+    const pos = geometry.attributes.position;
+    if (!pos) return geometry;
+    const cr = r !== undefined ? r : 1.0;
+    const cg = g !== undefined ? g : 1.0;
+    const cb = b !== undefined ? b : 1.0;
+    const arr = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      arr[i * 3] = cr;
+      arr[i * 3 + 1] = cg;
+      arr[i * 3 + 2] = cb;
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    return geometry;
+  }
+
+  // Welds normals across the UV wrap seam (col 0 and col radialSegs) on Cylinder/Tube/Lathe geometries
+  // so 360-degree trunks, branches, pots, and torsos have 100% continuous smooth normals with zero seam crease!
+  function weldSeamNormals(geometry) {
+    geometry.computeVertexNormals();
+    const pos = geometry.attributes.position;
+    const norm = geometry.attributes.normal;
+    if (!pos || !norm) return geometry;
+
+    const buckets = new Map();
+    for (let i = 0; i < pos.count; i++) {
+      const key =
+        Math.round(pos.getX(i) * 2000) + ',' +
+        Math.round(pos.getY(i) * 2000) + ',' +
+        Math.round(pos.getZ(i) * 2000);
+      let list = buckets.get(key);
+      if (!list) {
+        list = [];
+        buckets.set(key, list);
+      }
+      list.push(i);
+    }
+
+    buckets.forEach(function (idxs) {
+      if (idxs.length < 2) return;
+      let sx = 0;
+      let sy = 0;
+      let sz = 0;
+      for (let k = 0; k < idxs.length; k++) {
+        const idx = idxs[k];
+        sx += norm.getX(idx);
+        sy += norm.getY(idx);
+        sz += norm.getZ(idx);
+      }
+      const len = Math.hypot(sx, sy, sz);
+      if (len > 1e-5) {
+        sx /= len;
+        sy /= len;
+        sz /= len;
+        for (let k = 0; k < idxs.length; k++) {
+          norm.setXYZ(idxs[k], sx, sy, sz);
+        }
+      }
+    });
+    norm.needsUpdate = true;
+    return geometry;
+  }
+
+  // Merge multiple indexed/non-indexed BufferGeometries preserving SMOOTH shared-vertex normals & vertex colors!
   function mergeBufferGeometriesSimple(geos) {
     const clean = geos.map(function (g) {
-      const gi = g.index ? g.toNonIndexed() : g.clone();
-      gi.computeVertexNormals();
+      const src = g.clone();
+      if (!src.userData || !src.userData.preserveNormals) {
+        src.computeVertexNormals();
+      }
+      const gi = src.index ? src.toNonIndexed() : src;
+      if (!gi.attributes.normal) {
+        gi.computeVertexNormals();
+      }
       return gi;
     });
 
@@ -39,12 +116,14 @@
     const posArr = new Float32Array(totalVerts * 3);
     const normArr = new Float32Array(totalVerts * 3);
     const uvArr = new Float32Array(totalVerts * 2);
+    const colArr = new Float32Array(totalVerts * 3);
 
     let offset = 0;
     clean.forEach(function (g) {
       const p = g.attributes.position;
       const n = g.attributes.normal;
       const u = g.attributes.uv;
+      const c = g.attributes.color;
       for (let i = 0; i < p.count; i++) {
         const idx3 = (offset + i) * 3;
         const idx2 = (offset + i) * 2;
@@ -61,6 +140,15 @@
           uvArr[idx2] = 0.5;
           uvArr[idx2 + 1] = 0.5;
         }
+        if (c) {
+          colArr[idx3] = c.getX(i);
+          colArr[idx3 + 1] = c.getY(i);
+          colArr[idx3 + 2] = c.getZ(i);
+        } else {
+          colArr[idx3] = 1.0;
+          colArr[idx3 + 1] = 1.0;
+          colArr[idx3 + 2] = 1.0;
+        }
       }
       offset += p.count;
     });
@@ -69,6 +157,7 @@
     merged.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
     merged.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
     merged.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+    merged.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
     return merged;
   }
 
@@ -177,7 +266,8 @@
       steps: 1
     });
     geo.center();
-    return applyWorldBoxUVs(geo, uvScale || 0.85);
+    applyWorldBoxUVs(geo, uvScale || 0.85);
+    return ensureVertexColors(geo, 1.0, 1.0, 1.0);
   }
 
   function createPlankBox(w, h, d, radius, bevel, scaleLong, scaleCross, offU, offV, grainAxis, flipU) {
@@ -185,12 +275,12 @@
     return applyPlankUVs(geo, scaleLong, scaleCross, offU, offV, grainAxis, flipU);
   }
 
-  // Planar front-facing UV box for illustrated plaques (speech bubbles & picture cards)
+  // Planar front-facing UV box for illustrated plaques (speech bubbles & Polaroid picture cards)
   function createPlaqueGeometry(w, h, d, radius) {
-    const b = Math.min(0.018, d * 0.3);
+    const b = Math.min(0.016, d * 0.28);
     const innerW = Math.max(0.04, w - 2 * b);
     const innerH = Math.max(0.04, h - 2 * b);
-    const r = Math.min(radius || 0.06, Math.min(innerW, innerH) * 0.42);
+    const r = Math.min(radius || 0.04, Math.min(innerW, innerH) * 0.42);
     const hw = innerW * 0.5;
     const hh = innerH * 0.5;
 
@@ -206,11 +296,11 @@
     shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
 
     const geo = new THREE.ExtrudeGeometry(shape, {
-      depth: Math.max(0.01, d - 2 * b),
+      depth: Math.max(0.006, d - 2 * b),
       bevelEnabled: true,
       bevelThickness: b,
       bevelSize: b,
-      bevelSegments: 3,
+      bevelSegments: 2,
       curveSegments: 10
     });
     geo.center();
@@ -244,8 +334,9 @@
   }
 
   function createContactAODisc(aoMat, rx, rz, yPos) {
+    const mat = getFallbackAoMat(aoMat);
     const geo = new THREE.PlaneGeometry(rx * 2, rz * 2);
-    const m = new THREE.Mesh(geo, aoMat);
+    const m = new THREE.Mesh(geo, mat);
     m.rotation.x = -Math.PI * 0.5;
     m.position.y = yPos !== undefined ? yPos : 0.006;
     m.renderOrder = 1;
@@ -253,23 +344,70 @@
   }
 
   // -------------------------------------------------------------------------
-  // 2. LatheGeometry Utensils (Hammered Copper Pot + Glowing Embers, Porcelain Plate)
+  // 2. LatheGeometry Utensils (Rolled Bead-Rim Copper Pot + Dark Inner Wall, Porcelain Plate)
   // -------------------------------------------------------------------------
   function createCopperPotGroup(mats, aoMat) {
     const group = new THREE.Group();
+
+    // 14-point fine rolled bead-rim (玉縁 <= 1.8cm thick, zero flat upward reflection shelf!)
     const pts = [
-      new THREE.Vector2(0.006, 0.03),
-      new THREE.Vector2(0.32, 0.03),
-      new THREE.Vector2(0.42, 0.13),
-      new THREE.Vector2(0.44, 0.30),
-      new THREE.Vector2(0.39, 0.44),
-      new THREE.Vector2(0.45, 0.48),
-      new THREE.Vector2(0.42, 0.51),
-      new THREE.Vector2(0.36, 0.45),
-      new THREE.Vector2(0.35, 0.10),
-      new THREE.Vector2(0.006, 0.10)
+      new THREE.Vector2(0.006, 0.030), // 0: outer bottom center
+      new THREE.Vector2(0.310, 0.030), // 1: outer bottom base
+      new THREE.Vector2(0.415, 0.130), // 2: lower belly curve
+      new THREE.Vector2(0.435, 0.265), // 3: widest hammered belly
+      new THREE.Vector2(0.396, 0.430), // 4: upper neck taper
+      new THREE.Vector2(0.411, 0.458), // 5: outer roll start
+      new THREE.Vector2(0.417, 0.474), // 6: outer roll equator
+      new THREE.Vector2(0.410, 0.486), // 7: narrow rolled bead top
+      new THREE.Vector2(0.398, 0.486), // 8: inner roll transition
+      new THREE.Vector2(0.388, 0.473), // 9: inner roll tuck
+      new THREE.Vector2(0.382, 0.435), // 10: inner upper wall above soup
+      new THREE.Vector2(0.373, 0.340), // 11: inner wall below soup surface
+      new THREE.Vector2(0.362, 0.100), // 12: inner bottom corner
+      new THREE.Vector2(0.006, 0.100)  // 13: inner bottom center
     ];
-    const potGeo = new THREE.LatheGeometry(pts, 36);
+    const radialSegs = 44;
+    const potGeo = new THREE.LatheGeometry(pts, radialSegs);
+    weldSeamNormals(potGeo);
+
+    // Bake realistic interior copper shadow (0.46, 0.40, 0.36) on inner wall & subtle base soot darkening
+    const pPos = potGeo.attributes.position;
+    const pNorm = potGeo.attributes.normal;
+    const pCols = new Float32Array(pPos.count * 3);
+    for (let i = 0; i < pPos.count; i++) {
+      const x = pPos.getX(i);
+      const y = pPos.getY(i);
+      const z = pPos.getZ(i);
+      const nx = pNorm.getX(i);
+      const nz = pNorm.getZ(i);
+      const radialDot = x * nx + z * nz; // < 0 means inward-facing inner pot wall
+
+      let cr = 1.0;
+      let cg = 1.0;
+      let cb = 1.0;
+
+      if (y < 0.06) {
+        // Sooty bottom underside
+        cr = 0.72;
+        cg = 0.68;
+        cb = 0.66;
+      } else if (radialDot < -0.02 && y < 0.480) {
+        // Inner copper wall above and below simmering soup
+        cr = 0.46;
+        cg = 0.40;
+        cb = 0.36;
+      } else if (y >= 0.478 && radialDot < 0.04) {
+        // Smooth transition over inner lip of rolled bead rim
+        cr = 0.74;
+        cg = 0.68;
+        cb = 0.64;
+      }
+      pCols[i * 3] = cr;
+      pCols[i * 3 + 1] = cg;
+      pCols[i * 3 + 2] = cb;
+    }
+    potGeo.setAttribute('color', new THREE.BufferAttribute(pCols, 3));
+
     const potMesh = new THREE.Mesh(potGeo, mats.get('mat_metal_copper_pot'));
     group.add(potMesh);
 
@@ -292,7 +430,7 @@
       group.add(foot);
     }
 
-    // Glowing stove charcoal / embers bed underneath the trivet (y = 0.015m)
+    // Glowing stove charcoal / embers bed underneath the trivet
     const emberPlate = new THREE.Mesh(
       new THREE.CylinderGeometry(0.28, 0.31, 0.022, 24),
       mats.get('mat_metal_wrought_iron')
@@ -324,23 +462,28 @@
         createBevelBox(0.03, 0.09, 0.12, 0.01, 0.005),
         mats.get('mat_metal_wrought_iron')
       );
-      bracket.position.set(dir * 0.425, 0.34, 0);
+      bracket.position.set(dir * 0.422, 0.34, 0);
       group.add(bracket);
 
       const h = new THREE.Mesh(
         new THREE.TorusGeometry(0.095, 0.024, 16, 26, Math.PI * 1.15),
         mats.get('mat_metal_wrought_iron')
       );
-      h.position.set(dir * 0.43, 0.35, 0);
+      h.position.set(dir * 0.428, 0.35, 0);
       h.rotation.z = dir * -Math.PI * 0.45;
       group.add(h);
     });
 
-    // Dynamic simmering soup surface inside pot
-    const liquidMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.365, 0.365, 0.04, 32),
-      mats.get('mat_liquid_soup_gold')
-    );
+    // Dynamic simmering soup surface inside pot (planar radial UVs so perimeter depth gradient fits cleanly!)
+    const liquidGeo = new THREE.CylinderGeometry(0.376, 0.376, 0.04, 36);
+    const lPos = liquidGeo.attributes.position;
+    const lUvs = new Float32Array(lPos.count * 2);
+    for (let i = 0; i < lPos.count; i++) {
+      lUvs[i * 2] = lPos.getX(i) / (0.376 * 2) + 0.5;
+      lUvs[i * 2 + 1] = lPos.getZ(i) / (0.376 * 2) + 0.5;
+    }
+    liquidGeo.setAttribute('uv', new THREE.BufferAttribute(lUvs, 2));
+    const liquidMesh = new THREE.Mesh(liquidGeo, mats.get('mat_liquid_soup_gold'));
     liquidMesh.position.y = 0.37;
     group.add(liquidMesh);
 
@@ -364,7 +507,7 @@
     foamLockGroup.visible = false;
     group.add(foamLockGroup);
 
-    group.add(createContactAODisc(aoMat, 0.56, 0.56, 0.004));
+    group.add(createContactAODisc(aoMat, 0.58, 0.58, 0.004));
     enableShadows(group, true, true);
 
     group.userData.liquidMesh = liquidMesh;
@@ -433,12 +576,11 @@
   }
 
   // -------------------------------------------------------------------------
-  // 3. Six Distinct, Tactile 3D Ingredient Models
+  // 3. Six Distinct, Tactile 3D Ingredient Models (v2 high-craft details preserved!)
   // -------------------------------------------------------------------------
   function createIngredientMesh(id, mats) {
     const g = new THREE.Group();
     if (id === 'tomato') {
-      // Slightly ribbed heirloom-style plump glossy tomato + curled calyx sepals + stem
       const bodyGeo = new THREE.SphereGeometry(0.145, 28, 22);
       const pos = bodyGeo.attributes.position;
       for (let i = 0; i < pos.count; i++) {
@@ -468,7 +610,6 @@
       stem.rotation.z = 0.18;
       g.add(stem);
     } else if (id === 'cheese') {
-      // Aged Emmental cheese wedge with 4 sunken darker-walled cheese holes
       const shape = new THREE.Shape();
       shape.moveTo(-0.145, -0.095);
       shape.lineTo(0.155, -0.095);
@@ -487,7 +628,6 @@
       wedge.rotation.x = Math.PI * 0.5;
       g.add(wedge);
 
-      // 4 Sunken dark-amber cheese holes on top & sides
       const holeSpecs = [
         { pos: [-0.02, 0.068, -0.015], r: 0.030, rot: [0, 0, 0] },
         { pos: [0.065, 0.068, 0.025], r: 0.022, rot: [0, 0, 0] },
@@ -527,7 +667,6 @@
       stem.position.y = 0.146;
       g.add(stem);
     } else if (id === 'chili') {
-      // Tapered curved glossy red chili pepper (custom tapered rings instead of uniform sausage tube)
       const curve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(-0.125, 0.085, 0),
         new THREE.Vector3(-0.045, -0.025, 0.022),
@@ -565,14 +704,13 @@
       const stem = new THREE.Mesh(new THREE.TubeGeometry(stemCurve, 10, 0.011, 10, false), mats.get('mat_foliage_green'));
       g.add(stem);
     } else if (id === 'marshmallow') {
-      // Twisted pastel spiral pillow cylinder (replaces v1's 4-sphere blob)
       const cylGeo = new THREE.CylinderGeometry(0.108, 0.108, 0.22, 28, 12, false);
       const pos = cylGeo.attributes.position;
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i);
         const y = pos.getY(i);
         const z = pos.getZ(i);
-        const ny = y / 0.11; // -1..+1
+        const ny = y / 0.11;
         const twist = ny * 1.15;
         const ang = Math.atan2(z, x);
         const flute = 1.0 + 0.085 * Math.cos(ang * 4 - twist * 2.2);
@@ -587,7 +725,6 @@
       pillowMesh.rotation.x = 0.18;
       g.add(pillowMesh);
     } else {
-      // rainbow_shroom: bulbous organic stem + underside white gill ring + rainbow cap with plump white spots
       const stemPts = [
         new THREE.Vector2(0.004, -0.13),
         new THREE.Vector2(0.068, -0.12),
@@ -598,7 +735,6 @@
       const stem = new THREE.Mesh(new THREE.LatheGeometry(stemPts, 24), mats.get('mat_fur_cream_white'));
       g.add(stem);
 
-      // Underside gill disc with radial ridges
       const gillGeo = new THREE.CylinderGeometry(0.136, 0.050, 0.022, 28, 1);
       const gills = new THREE.Mesh(gillGeo, mats.get('mat_fur_cream_white'));
       gills.position.y = 0.014;
@@ -611,7 +747,6 @@
       cap.position.y = 0.006;
       g.add(cap);
 
-      // Plump raised white mushroom spots on cap
       const spotAngles = [
         [0.0, 0.148, 0.0, 0.026],
         [0.088, 0.112, 0.045, 0.022],
@@ -633,9 +768,9 @@
   }
 
   // -------------------------------------------------------------------------
-  // 4. Twelve Distinct 3D Finished Dish Models
+  // 4. Twelve Distinct 3D Finished Dish Models (with Grounding Contact AO Disc!)
   // -------------------------------------------------------------------------
-  function createDishMesh(dishSpec, mats) {
+  function createDishMesh(dishSpec, mats, aoMat) {
     const g = new THREE.Group();
     const isPotDish = dishSpec.utensil === 'pot';
 
@@ -656,7 +791,15 @@
         ? (dishSpec.baseProfile === 'WACKY_FIRE' ? 'mat_liquid_soup_red' : 'mat_liquid_soup_prism')
         : (dishSpec.id === 'DISH_CHEESE_STEW' ? 'mat_liquid_soup_gold' : 'mat_liquid_soup_red');
 
-      const soupTop = new THREE.Mesh(new THREE.CylinderGeometry(0.245, 0.245, 0.03, 28), mats.get(liqMatName));
+      const soupGeo = new THREE.CylinderGeometry(0.245, 0.245, 0.03, 28);
+      const sPos = soupGeo.attributes.position;
+      const sUvs = new Float32Array(sPos.count * 2);
+      for (let i = 0; i < sPos.count; i++) {
+        sUvs[i * 2] = sPos.getX(i) / (0.245 * 2) + 0.5;
+        sUvs[i * 2 + 1] = sPos.getZ(i) / (0.245 * 2) + 0.5;
+      }
+      soupGeo.setAttribute('uv', new THREE.BufferAttribute(sUvs, 2));
+      const soupTop = new THREE.Mesh(soupGeo, mats.get(liqMatName));
       soupTop.position.y = 0.14;
       g.add(soupTop);
     } else {
@@ -743,13 +886,17 @@
       }
     }
 
+    // Contact shadow disc so served dishes sit tightly grounded on the oak countertop!
+    const dishAo = createContactAODisc(aoMat, 0.34, 0.34, 0.003);
+    g.add(dishAo);
+    g.userData.contactAODisc = dishAo;
+
     enableShadows(g, true, true);
     return g;
   }
 
   // -------------------------------------------------------------------------
   // 5. Six Expressive, Distinctly Colored & Sculpted 3D Animal Rigs
-  //    (All 6 have legs, tails, glossy eyes, brows, and 2-state mouths!)
   // -------------------------------------------------------------------------
   function createAnimalRig(species, mats, aoMat) {
     const rootGroup = new THREE.Group();
@@ -778,7 +925,6 @@
     const creamMat = mats.get('mat_fur_cream_white');
     const darkEyeMat = mats.get('mat_eye_dark');
 
-    // Species-proportioned Lathe torso
     const torsoPts = species === 'frog'
       ? [
         new THREE.Vector2(0.008, 0.02),
@@ -823,7 +969,6 @@
     bellyPatch.rotation.x = -0.14;
     animPivot.add(bellyPatch);
 
-    // Frog dorsal dark-olive spots on back/shoulders
     if (species === 'frog') {
       [[-0.18, 0.44, -0.22, 0.075], [0.19, 0.40, -0.24, 0.068], [0.0, 0.28, -0.34, 0.085]].forEach(function (sp) {
         const spot = new THREE.Mesh(new THREE.SphereGeometry(sp[3], 14, 12), mats.get('mat_foliage_green'));
@@ -833,7 +978,6 @@
       });
     }
 
-    // Rabbit sky-blue neckerchief scarf ring separating head & torso cleanly
     if (species === 'rabbit') {
       const scarf = new THREE.Mesh(
         new THREE.TorusGeometry(0.235, 0.052, 16, 28),
@@ -855,7 +999,6 @@
       });
     }
 
-    // Seated Legs & Paws / Hooves / Webbed Feet resting forward on stool cushion (y = 0.07, z = +0.26)
     let legL = null;
     let legR = null;
     [-1, 1].forEach(function (dir) {
@@ -875,14 +1018,12 @@
         const thigh = new THREE.Mesh(new THREE.SphereGeometry(0.105, 18, 14), baseBodyMat);
         thigh.scale.set(0.88, 0.72, 1.25);
         legGrp.add(thigh);
-        // Cloven dark-coral hooves
         [-0.026, 0.026].forEach(function (hx) {
           const hoof = new THREE.Mesh(createBevelBox(0.044, 0.055, 0.075, 0.012, 0.006), mats.get('mat_skin_pig_snout'));
           hoof.position.set(hx, -0.015, 0.11);
           legGrp.add(hoof);
         });
       } else {
-        // Bear, Rabbit, Lion King: plump seated paw + contrasting paw pad
         const paw = new THREE.Mesh(new THREE.SphereGeometry(0.112, 20, 16), species === 'rabbit' ? creamMat : baseBodyMat);
         paw.scale.set(0.86, 0.72, 1.38);
         legGrp.add(paw);
@@ -906,7 +1047,6 @@
       else legR = legGrp;
     });
 
-    // Species Tails on back of torso
     if (species === 'rabbit') {
       const puffTail = new THREE.Mesh(new THREE.SphereGeometry(0.125, 20, 16), creamMat);
       puffTail.position.set(0, 0.18, -0.36);
@@ -947,7 +1087,6 @@
       animPivot.add(tailCord, tailTuft);
     }
 
-    // Arms / Flippers
     const armL = new THREE.Mesh(new THREE.SphereGeometry(0.115, 22, 18), baseBodyMat);
     if (species === 'penguin') {
       armL.scale.set(0.38, 1.72, 0.82);
@@ -961,7 +1100,6 @@
     if (species === 'penguin') armR.rotation.z = -0.18;
     animPivot.add(armL, armR);
 
-    // Head Group
     const headGroup = new THREE.Group();
     headGroup.position.set(0, species === 'frog' ? 0.78 : 0.86, 0.04);
     animPivot.add(headGroup);
@@ -976,7 +1114,6 @@
     }
     headGroup.add(headSphere);
 
-    // Penguin heart-shaped white face mask so glossy black eyes pop with crisp contrast!
     if (species === 'penguin') {
       [-1, 1].forEach(function (dir) {
         const maskLobe = new THREE.Mesh(new THREE.SphereGeometry(0.175, 22, 18), creamMat);
@@ -990,7 +1127,6 @@
       headGroup.add(maskChin);
     }
 
-    // Frog lemon-yellow throat/lower jaw highlight
     if (species === 'frog') {
       const throat = new THREE.Mesh(new THREE.SphereGeometry(0.26, 22, 18), bellyMat);
       throat.scale.set(1.18, 0.54, 0.92);
@@ -998,7 +1134,6 @@
       headGroup.add(throat);
     }
 
-    // Glossy Corneal Eyes (dual specular glints) & Expressive 3D Eyebrow Arcs (browL, browR)
     const browMatName = (species === 'penguin' || species === 'rabbit')
       ? (species === 'penguin' ? 'mat_feather_penguin' : 'mat_wood_dark_timber')
       : 'mat_mane_lion_inner';
@@ -1020,14 +1155,12 @@
       eye.position.set(eyeX, eyeY, eyeZ);
       headGroup.add(eye);
 
-      // Primary + secondary corneal catchlight spheres
       const glintBig = new THREE.Mesh(new THREE.SphereGeometry(0.017, 12, 10), creamMat);
       glintBig.position.set(eyeX - 0.015, eyeY + 0.018, eyeZ + 0.040);
       const glintSmall = new THREE.Mesh(new THREE.SphereGeometry(0.009, 10, 8), creamMat);
       glintSmall.position.set(eyeX + 0.016, eyeY - 0.014, eyeZ + 0.043);
       headGroup.add(glintBig, glintSmall);
 
-      // 3D Brow Pivot & Curved Brow Arc
       const browPivot = new THREE.Group();
       browPivot.position.set(eyeX, eyeY + (species === 'frog' ? 0.095 : 0.088), eyeZ - 0.01);
       const browArc = new THREE.Mesh(
@@ -1042,7 +1175,6 @@
       else browR = browPivot;
     });
 
-    // Rosy Cheeks
     const cheekL = new THREE.Mesh(new THREE.SphereGeometry(0.072, 20, 16), mats.get('mat_flower_pink'));
     cheekL.scale.set(1.1, 0.85, 0.65);
     cheekL.position.set(species === 'frog' ? -0.28 : -0.225, species === 'frog' ? 0.01 : -0.04, 0.235);
@@ -1050,7 +1182,6 @@
     cheekR.position.x = -cheekL.position.x;
     headGroup.add(cheekL, cheekR);
 
-    // 2-State Expressive 3D Mouth Groups (mouthCalm & mouthOpen — mandatory on ALL 6 species!)
     const mouthCalm = new THREE.Group();
     const mouthOpen = new THREE.Group();
     mouthOpen.visible = false;
@@ -1086,7 +1217,6 @@
       parent.add(tongue);
     }
 
-    // Species-specific Muzzles, Ears, Noses, Mouths & Morph Props
     const earsPivot = new THREE.Group();
     headGroup.add(earsPivot);
     let hatGroup = null;
@@ -1101,7 +1231,6 @@
         ear.position.set(dir * 0.255, 0.255, -0.02);
         earsPivot.add(ear);
 
-        // Honey-tan inner ear cup
         const earCup = new THREE.Mesh(new THREE.SphereGeometry(0.072, 18, 14), bellyMat);
         earCup.scale.set(1.0, 1.0, 0.45);
         earCup.position.set(dir * 0.255, 0.252, 0.032);
@@ -1129,7 +1258,6 @@
       hatGroup.add(hatBrim, hatPuff);
       headGroup.add(hatGroup);
     } else if (species === 'rabbit') {
-      // Warm biscuit-cream outer ears + distinct recessed rose-pink inner ear hollows!
       [-1, 1].forEach(function (dir) {
         const earGrp = new THREE.Group();
         earGrp.position.set(dir * 0.145, 0.42, -0.01);
@@ -1151,7 +1279,6 @@
         earsPivot.add(earGrp);
       });
 
-      // Plump cream-white double muzzle puffs + rose-pink nose
       [-1, 1].forEach(function (dir) {
         const puff = new THREE.Mesh(new THREE.SphereGeometry(0.078, 18, 14), creamMat);
         puff.scale.set(1.05, 0.88, 0.72);
@@ -1166,7 +1293,6 @@
       buildOmegaMouth(mouthCalm, -0.068, 0.342, 0.95, mats.get('mat_wood_dark_timber'));
       buildJoyOpenMouth(mouthOpen, -0.098, 0.325, 1.0);
     } else if (species === 'frog') {
-      // Wide amphibian smile (calm) vs big joyful frog laugh (open)
       const smile = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.018, 12, 24, Math.PI * 0.88), mats.get('mat_mouth_interior'));
       smile.rotation.x = Math.PI;
       smile.rotation.z = -Math.PI * 0.06;
@@ -1181,7 +1307,6 @@
 
       buildJoyOpenMouth(mouthOpen, -0.055, 0.305, 1.38);
     } else if (species === 'pig') {
-      // Oval coral snout disc + 2 dark nostril hollows + forward-folded floppy ears
       const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.125, 0.095, 26), mats.get('mat_skin_pig_snout'));
       snout.rotation.x = Math.PI * 0.5;
       snout.scale.set(1.16, 1.0, 0.86);
@@ -1194,7 +1319,6 @@
         nostril.position.set(dir * 0.044, -0.020, 0.354);
         headGroup.add(nostril);
 
-        // Forward-folded floppy ear
         const earGrp = new THREE.Group();
         earGrp.position.set(dir * 0.24, 0.24, 0.06);
         earGrp.rotation.z = dir * -0.52;
@@ -1217,7 +1341,6 @@
       bubbleShell.visible = false;
       animPivot.add(bubbleShell);
     } else if (species === 'penguin') {
-      // Split upper & lower 3D orange beak (closed in mouthCalm, wide open with pink tongue in mouthOpen!)
       const upperCalm = new THREE.Mesh(new THREE.ConeGeometry(0.082, 0.15, 22), mats.get('mat_beak_orange'));
       upperCalm.rotation.x = Math.PI * 0.48;
       upperCalm.scale.set(1.18, 1.0, 0.58);
@@ -1256,7 +1379,6 @@
       cloudHalo.visible = false;
       headGroup.add(cloudHalo);
     } else if (species === 'lion_king') {
-      // Royal crimson velvet cape + white ermine collar trim
       const cape = new THREE.Mesh(
         new THREE.CylinderGeometry(0.32, 0.54, 0.68, 28, 1, true, Math.PI * 0.62, Math.PI * 1.76),
         mats.get('mat_fabric_royal_carpet')
@@ -1272,7 +1394,6 @@
       ermineCollar.position.set(0, 0.66, -0.01);
       animPivot.add(ermineCollar);
 
-      // Round lion ears poking out + white whisker pads + triangular dark nose
       [-1, 1].forEach(function (dir) {
         const ear = new THREE.Mesh(new THREE.SphereGeometry(0.095, 18, 14), baseBodyMat);
         ear.position.set(dir * 0.27, 0.24, 0.02);
@@ -1293,7 +1414,6 @@
       buildOmegaMouth(mouthCalm, -0.074, 0.338, 1.12, mats.get('mat_mane_lion_inner'));
       buildJoyOpenMouth(mouthOpen, -0.105, 0.320, 1.18);
 
-      // Two-layer sculpted royal mane (dark inner ring L=0.30 + rich outer ring L=0.44)
       const maneGroup = new THREE.Group();
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2;
@@ -1308,7 +1428,6 @@
       headGroup.add(maneGroup);
       rootGroup.userData.maneGroup = maneGroup;
 
-      // Jewelled Golden Royal Crown
       crownGroup = new THREE.Group();
       crownGroup.position.set(0, 0.38, 0.01);
       const band = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.145, 0.105, 26), mats.get('mat_metal_royal_gold'));
@@ -1327,7 +1446,6 @@
       headGroup.add(crownGroup);
     }
 
-    // Mega Rainbow Afro Group
     const afroGroup = new THREE.Group();
     afroGroup.position.set(0, 0.12, -0.02);
     const afroOffsets = [
@@ -1352,7 +1470,6 @@
     afroGroup.scale.setScalar(0.01);
     headGroup.add(afroGroup);
 
-    // Comical Cartoon Star-Flame Breath Cone
     const flameGroup = new THREE.Group();
     flameGroup.position.set(0, -0.05, 0.34);
     const flameCone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.72, 26), mats.get('mat_vfx_star_flame'));
@@ -1367,7 +1484,6 @@
     flameGroup.visible = false;
     headGroup.add(flameGroup);
 
-    // Floating 3D Speech Bubble Plaque above head (tail points cleanly downward toward guest!)
     const bubbleGroup = new THREE.Group();
     bubbleGroup.position.set(0.46, 1.66, 0.12);
     const plaqueGeo = createPlaqueGeometry(0.96, 0.64, 0.07, 0.14);
@@ -1379,15 +1495,13 @@
     bubbleGroup.visible = false;
     rootGroup.add(bubbleGroup);
 
-    // Dual-level Contact AO (eliminates floating halo disc around stool!)
-    // (1) Seat cushion contact AO at local y = 0.055 -> world y = 0.415m on stool cushion top (0.41m)
-    const seatContactMat = aoMat.clone();
+    // Dual-level Contact AO (seat cushion top + courtyard stone floor)
+    const seatContactMat = getFallbackAoMat(aoMat).clone();
     seatContactMat.name = 'mat_fx_contact_ao';
-    const seatAODisc = createContactAODisc(seatContactMat, 0.27, 0.27, 0.055);
+    const seatAODisc = createContactAODisc(seatContactMat, 0.28, 0.28, 0.055);
     rootGroup.add(seatAODisc);
 
-    // (2) Ground-level shadow anchor at local y = -0.354 -> world y = 0.006m on courtyard stone
-    const groundAODisc = createContactAODisc(aoMat, 0.44, 0.44, -0.354);
+    const groundAODisc = createContactAODisc(aoMat, 0.46, 0.46, -0.354);
     rootGroup.add(groundAODisc);
 
     enableShadows(rootGroup, true, true);
@@ -1426,68 +1540,211 @@
   }
 
   // -------------------------------------------------------------------------
-  // 6. Three Visible Accumulations (6 Cards, 16 Organic Mess Splats, 12 Flowers + Arch)
+  // 6. Three Visible Accumulations:
+  //    (1) Compact Honey-Pine Tabletop Easel Photo Stand (with 3D Camera Ornament & Twine Clips)
+  //    (2) 16 Organic Kitchen Mess Splats
+  //    (3) 12 Regular-Customer Flowers + 4-Tier Vine Arch Planter
   // -------------------------------------------------------------------------
-  function createCardCollectionBoard(mats, aoMat) {
+  function createCardCollectionBoard(mats, aoMat, rectAoMat) {
     const group = new THREE.Group();
-    const frame = new THREE.Mesh(
-      createPlankBox(1.56, 1.18, 0.10, 0.06, 0.02, 0.42, 0.9, 0.15, 0.2, 'x', false),
-      mats.get('mat_wood_dark_timber')
-    );
-    frame.position.y = 0.66;
-    group.add(frame);
+    const boxAo = rectAoMat || aoMat;
+    const pineMat = mats.get('mat_wood_crate_slat_a');
+    const pineTrimMat = mats.get('mat_wood_crate_slat_b');
+    const darkWood = mats.get('mat_wood_dark_timber');
+    const goldMat = mats.get('mat_metal_royal_gold');
 
-    const cork = new THREE.Mesh(createBevelBox(1.40, 1.02, 0.11, 0.04, 0.01), mats.get('mat_cork_board'));
-    cork.position.set(0, 0.66, 0.015);
-    group.add(cork);
-
-    [-0.56, 0.56].forEach(function (lx) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.42, 20), mats.get('mat_wood_dark_timber'));
-      leg.position.set(lx, 0.21, 0);
-      group.add(leg);
-
-      const footBlock = new THREE.Mesh(
-        createPlankBox(0.14, 0.04, 0.28, 0.015, 0.008, 1.2, 1.2, lx, 0, 'z', false),
-        mats.get('mat_wood_dark_timber')
+    // Grounded tabletop wooden base rest feet + hinged rear easel leg
+    [-0.33, 0.33].forEach(function (fx) {
+      const frontFoot = new THREE.Mesh(
+        createPlankBox(0.11, 0.036, 0.12, 0.014, 0.006, 1.2, 1.4, fx, 0.1, 'z', false),
+        pineTrimMat
       );
-      footBlock.position.set(lx, 0.02, 0);
-      group.add(footBlock);
+      frontFoot.position.set(fx, 0.018, 0.11);
+      group.add(frontFoot);
     });
 
+    const easelBackLeg = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.028, 0.52, 16),
+      darkWood
+    );
+    easelBackLeg.position.set(0, 0.24, -0.05);
+    easelBackLeg.rotation.x = 0.38;
+    group.add(easelBackLeg);
+
+    const backFootStop = new THREE.Mesh(
+      createBevelBox(0.08, 0.024, 0.08, 0.012, 0.005),
+      darkWood
+    );
+    backFootStop.position.set(0, 0.012, -0.14);
+    group.add(backFootStop);
+
+    // Tilted Tabletop Easel Frame Assembly (~8 deg backward tilt so face opens toward upper sun & camera!)
+    const boardPivot = new THREE.Group();
+    boardPivot.position.set(0, 0.032, 0.11);
+    boardPivot.rotation.x = -0.14;
+    group.add(boardPivot);
+
+    // Compact honey-pine outer frame (0.94m wide x 0.66m high x 0.055m thick — ~35% of v2's huge dark slab!)
+    const frameBack = new THREE.Mesh(
+      createPlankBox(0.94, 0.66, 0.040, 0.038, 0.014, 0.65, 1.1, 0.12, 0.2, 'x', false),
+      pineMat
+    );
+    frameBack.position.set(0, 0.348, -0.008);
+    boardPivot.add(frameBack);
+
+    // Raised mitered honey-pine picture frame rails around the cork interior
+    [0.048, 0.648].forEach(function (ry, rIdx) {
+      const hRail = new THREE.Mesh(
+        createPlankBox(0.94, 0.064, 0.055, 0.016, 0.007, 0.75, 1.4, rIdx * 0.3, 0.1, 'x', rIdx === 1),
+        pineMat
+      );
+      hRail.position.set(0, ry, 0);
+      boardPivot.add(hRail);
+    });
+    [-0.438, 0.438].forEach(function (rx, rIdx) {
+      const vRail = new THREE.Mesh(
+        createPlankBox(0.064, 0.56, 0.055, 0.016, 0.007, 0.85, 1.4, rIdx * 0.4, 0.2, 'y', false),
+        pineTrimMat
+      );
+      vRail.position.set(rx, 0.348, 0);
+      boardPivot.add(vRail);
+    });
+
+    // Brass decorative corner plates on frame corners
+    [[-0.435, 0.050], [0.435, 0.050], [-0.435, 0.646], [0.435, 0.646]].forEach(function (cp) {
+      const cornerBrass = new THREE.Mesh(createBevelBox(0.058, 0.058, 0.058, 0.010, 0.004), goldMat);
+      cornerBrass.position.set(cp[0], cp[1], 0.002);
+      boardPivot.add(cornerBrass);
+    });
+
+    // Bright natural cork mounting surface (0.82 x 0.54m)
+    const cork = new THREE.Mesh(
+      createBevelBox(0.82, 0.54, 0.026, 0.02, 0.006),
+      mats.get('mat_cork_board')
+    );
+    cork.position.set(0, 0.348, 0.012);
+    boardPivot.add(cork);
+
+    // 3D Miniature Vintage Camera Ornament perched on top center of frame (wordlessly signals "Photo Stand"!)
+    const camOrnament = new THREE.Group();
+    camOrnament.position.set(0, 0.722, 0.012);
+    const camBody = new THREE.Mesh(
+      createBevelBox(0.185, 0.112, 0.074, 0.022, 0.008),
+      darkWood
+    );
+    const camTopPlate = new THREE.Mesh(
+      createPlankBox(0.178, 0.032, 0.070, 0.012, 0.005, 1.2, 1.4, 0.2, 0.1, 'x', false),
+      pineMat
+    );
+    camTopPlate.position.y = 0.046;
+    const lensBarrel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.043, 0.046, 0.036, 22),
+      darkWood
+    );
+    lensBarrel.rotation.x = Math.PI * 0.5;
+    lensBarrel.position.set(0, -0.004, 0.044);
+    const lensBrassRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.042, 0.009, 14, 26),
+      goldMat
+    );
+    lensBrassRing.position.set(0, -0.004, 0.060);
+    const lensGlass = new THREE.Mesh(
+      new THREE.SphereGeometry(0.035, 18, 14),
+      mats.get('mat_glass_jar')
+    );
+    lensGlass.scale.set(1.0, 1.0, 0.48);
+    lensGlass.position.set(0, -0.004, 0.056);
+    const viewfinder = new THREE.Mesh(
+      createBevelBox(0.036, 0.020, 0.014, 0.005, 0.003),
+      mats.get('mat_glass_jar')
+    );
+    viewfinder.position.set(-0.048, 0.045, 0.034);
+    const shutterBtn = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.016, 0.016, 0.024, 14),
+      mats.get('mat_food_tomato')
+    );
+    shutterBtn.position.set(0.055, 0.068, 0.006);
+    const flashDial = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.015, 0.015, 0.018, 14),
+      goldMat
+    );
+    flashDial.position.set(-0.055, 0.066, 0.004);
+    camOrnament.add(camBody, camTopPlate, lensBarrel, lensBrassRing, lensGlass, viewfinder, shutterBtn, flashDial);
+    boardPivot.add(camOrnament);
+
+    // 2 Hemp Twine Photo Lines draped across upper & lower rows + Brass Screw-Eye Anchors
+    [0.586, 0.332].forEach(function (ly) {
+      const twineCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.39, ly + 0.010, 0.030),
+        new THREE.Vector3(-0.18, ly - 0.004, 0.033),
+        new THREE.Vector3(0.00, ly - 0.007, 0.034),
+        new THREE.Vector3(0.18, ly - 0.004, 0.033),
+        new THREE.Vector3(0.39, ly + 0.010, 0.030)
+      ]);
+      const twine = new THREE.Mesh(
+        new THREE.TubeGeometry(twineCurve, 16, 0.0045, 8, false),
+        mats.get('mat_fabric_burlap_liner')
+      );
+      boardPivot.add(twine);
+
+      [-0.392, 0.392].forEach(function (ax) {
+        const anchorPin = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), goldMat);
+        anchorPin.position.set(ax, ly + 0.010, 0.030);
+        boardPivot.add(anchorPin);
+      });
+    });
+
+    // 6 Polaroid Photo Slots (0.22 x 0.24 x 0.014m) with Permanent Mini Wooden Clothespins & Pop-up Red Pushpins
     const speciesOrder = ['bear', 'rabbit', 'frog', 'pig', 'penguin', 'lion_king'];
     const cardMeshes = {};
-    const cardGeo = createPlaqueGeometry(0.38, 0.40, 0.035, 0.04);
+    const cardGeo = createPlaqueGeometry(0.22, 0.24, 0.014, 0.016);
+    const clipGeo = createPlankBox(0.022, 0.048, 0.018, 0.005, 0.003, 1.8, 2.0, 0.1, 0.2, 'y', false);
 
     speciesOrder.forEach(function (sp, idx) {
       const col = idx % 3;
       const row = Math.floor(idx / 3);
-      const cx = (col - 1) * 0.44;
-      const cy = 0.88 - row * 0.45;
+      const cx = (col - 1) * 0.265;
+      const cy = 0.474 - row * 0.254;
 
       const cardGroup = new THREE.Group();
-      cardGroup.position.set(cx, cy, 0.085);
-      cardGroup.rotation.z = ((idx % 2 === 0) ? -1 : 1) * 0.045;
+      cardGroup.position.set(cx, cy, 0.034);
+      cardGroup.rotation.z = ((idx % 2 === 0) ? -1 : 1) * 0.046;
 
       const mesh = new THREE.Mesh(cardGeo, mats.get('mat_card_' + sp + '_slot'));
       mesh.userData = { interactType: 'CARD_SLOT', species: sp };
       cardGroup.add(mesh);
 
-      const pin = new THREE.Mesh(new THREE.SphereGeometry(0.032, 18, 14), mats.get('mat_food_tomato'));
-      pin.position.set(0, 0.16, 0.025);
+      // Wooden clothespin gripping top of Polaroid onto the hemp twine
+      const clip = new THREE.Mesh(clipGeo, pineTrimMat);
+      clip.position.set(0, 0.118, 0.009);
+      clip.userData = { interactType: 'CARD_SLOT', species: sp };
+      cardGroup.add(clip);
+
+      const clipSpring = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.024, 8), goldMat);
+      clipSpring.rotation.z = Math.PI * 0.5;
+      clipSpring.position.set(0, 0.116, 0.019);
+      cardGroup.add(clipSpring);
+
+      // Vivid red pushpin badge popping above clothespin when photo is unlocked!
+      const pin = new THREE.Mesh(new THREE.SphereGeometry(0.024, 16, 12), mats.get('mat_food_tomato'));
+      pin.position.set(0, 0.132, 0.022);
       pin.visible = false;
       cardGroup.add(pin);
 
-      group.add(cardGroup);
+      boardPivot.add(cardGroup);
       cardMeshes[sp] = { group: cardGroup, mesh: mesh, pin: pin, unlocked: false };
     });
 
-    group.add(createContactAODisc(aoMat, 0.84, 0.34, 0.005));
+    const standAo = createContactAODisc(boxAo, 0.43, 0.21, 0.004);
+    standAo.position.set(0.02, 0.004, 0.02);
+    group.add(standAo);
+
     enableShadows(group, true, true);
     group.userData.cards = cardMeshes;
     return group;
   }
 
-  // Organic 7-9 Lobe Extruded Splash Splat Geometry (replaces squashed spheres!)
+  // Organic 7-9 Lobe Extruded Splash Splat Geometry
   function createOrganicSplatGeometry(seed, lobeCount, radiusBase, thickness) {
     const rng = makeRng(seed);
     const lobes = lobeCount || 8;
@@ -1522,12 +1779,11 @@
     return applyWorldBoxUVs(geo, 3.0);
   }
 
-  // 16 Organic Asymmetric Kitchen Mess Splats (aligned onto countertop y = 0.942m & floor y = 0.012m)
+  // 16 Organic Asymmetric Kitchen Mess Splats
   function createKitchenMessNodes(mats) {
     const group = new THREE.Group();
     const nodes = [];
     const slotCoords = [
-      // Countertop spots (strictly seated on y = 0.942m top plank surface!)
       { x: -0.95, y: 0.942, z: 0.82, type: 'SAUCE_SPLASH' },
       { x: -0.42, y: 0.942, z: 1.24, type: 'FLOUR_PUFF' },
       { x: 0.38, y: 0.942, z: 1.26, type: 'SOAP_FOAM' },
@@ -1536,7 +1792,6 @@
       { x: 1.36, y: 0.942, z: 1.10, type: 'SAUCE_SPLASH' },
       { x: 0.02, y: 0.942, z: 0.58, type: 'FLOUR_PUFF' },
       { x: 0.66, y: 0.942, z: 0.60, type: 'RAINBOW_DUST' },
-      // Front courtyard floor spots (y = 0.010m)
       { x: -1.65, y: 0.010, z: 2.34, type: 'SAUCE_SPLASH' },
       { x: -0.75, y: 0.010, z: 2.40, type: 'FLOUR_PUFF' },
       { x: 0.22, y: 0.010, z: 2.38, type: 'SOAP_FOAM' },
@@ -1591,9 +1846,10 @@
     return group;
   }
 
-  // 12 Regular-Customer Flowers + 4-Tier Vine Arch Planter
-  function createFlowerPlanterGroup(mats, aoMat) {
+  // 12 Regular-Customer Flowers + 4-Tier Vine Arch Planter (with Rect SDF AO under wooden trough!)
+  function createFlowerPlanterGroup(mats, aoMat, rectAoMat) {
     const group = new THREE.Group();
+    const boxAo = rectAoMat || aoMat;
 
     const vasePts = [
       new THREE.Vector2(0.006, 0.00),
@@ -1609,13 +1865,20 @@
     vase.position.x = -0.22;
     group.add(vase);
 
-    // Slatted wooden planter trough with dark soil fill
+    const vaseAo = createContactAODisc(aoMat, 0.26, 0.26, 0.004);
+    vaseAo.position.x = -0.22;
+    group.add(vaseAo);
+
     const box = new THREE.Mesh(
       createPlankBox(0.88, 0.24, 0.38, 0.04, 0.016, 0.7, 1.4, 0.31, 0.18, 'x', false),
       mats.get('mat_wood_crate_slat_b')
     );
     box.position.set(0.22, 0.12, 0);
     group.add(box);
+
+    const boxContactAo = createContactAODisc(boxAo, 0.54, 0.25, 0.004);
+    boxContactAo.position.x = 0.22;
+    group.add(boxContactAo);
 
     const soilBed = new THREE.Mesh(
       createBevelBox(0.80, 0.05, 0.30, 0.02, 0.008),
@@ -1642,7 +1905,6 @@
       stem.position.y = height * 0.5;
       fGroup.add(stem);
 
-      // Pair of stem leaves
       [-1, 1].forEach(function (dir) {
         const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 10), mats.get('mat_foliage_green'));
         leaf.scale.set(1.6, 0.28, 0.65);
@@ -1692,7 +1954,6 @@
       archTiers.push(tierGroup);
     }
 
-    group.add(createContactAODisc(aoMat, 0.72, 0.34, 0.005));
     enableShadows(group, true, true);
     group.userData.flowerSlots = flowerSlots;
     group.userData.archTiers = archTiers;
@@ -1825,14 +2086,14 @@
   }
 
   // -------------------------------------------------------------------------
-  // 8. Environment Helpers: Terrain Height, Organic Trunks, Grass, Leaves, Hills
+  // 8. Environment Helpers: Terrain, Broadleaf Trunks + Curved Limbs,
+  //    Multi-Layer Leafy Canopy & Woodland Shrubs, Grass, Leaves, Hills
   // -------------------------------------------------------------------------
   function terrainHeightAt(x, z) {
     const r = Math.hypot(x, z);
     if (r <= 6.0) return -0.02;
     const t = Math.min(1.0, (r - 6.0) / 22.0);
     const smooth = t * t * (3 - 2 * t);
-    // Keep center forest path corridor (x in -1.5..+2.0, z < 0) gently depressed so path reads cleanly
     const pathCorridor = z < -4.0 ? Math.exp(-Math.pow((x - 0.35) / 2.6, 2)) * 0.45 : 0;
     const undulation =
       0.52 * Math.sin(x * 0.21 + 0.4) * Math.cos(z * 0.19 - 0.3) +
@@ -1841,85 +2102,407 @@
     return -0.02 + smooth * Math.max(0.18, (0.25 + undulation * 0.85) - pathCorridor);
   }
 
-  // Organic Tree Trunk with Buttress Root Flare, S-bend & 2-3 Forked Upper Limbs
-  function createOrganicTreeTrunkGeometry(variantSeed) {
-    const trunkGeo = new THREE.CylinderGeometry(0.13, 0.36, 2.5, 18, 10, false);
-    trunkGeo.translate(0, 1.25, 0); // Base at y = 0.0, top at y = 2.5
-    const pos = trunkGeo.attributes.position;
-    const phase = variantSeed * 2.1;
+  // Helper: Build a smooth tapered curved limb from CatmullRomCurve3 (zero prism facets, continuous bark flow!)
+  function createTaperedCurvedBranchGeometry(points, tubularSegs, radialSegs, rStart, rEnd) {
+    const curve = new THREE.CatmullRomCurve3(points);
+    const tSegs = tubularSegs || 14;
+    const rSegs = radialSegs || 14;
+    const geo = new THREE.TubeGeometry(curve, tSegs, 1.0, rSegs, false);
+    const pos = geo.attributes.position;
+    const uv = geo.attributes.uv;
+    const ringStride = rSegs + 1;
+    const centerPt = new THREE.Vector3();
 
     for (let i = 0; i < pos.count; i++) {
-      let x = pos.getX(i);
-      let y = pos.getY(i);
-      let z = pos.getZ(i);
-      const ang = Math.atan2(z, x);
-
-      // Buttress root flare at y = 0.0..0.48m (expands up to ~0.48m radius with 5 root lobes)
-      if (y < 0.52) {
-        const rootT = 1.0 - (y / 0.52);
-        const buttress = 1.0 + rootT * rootT * (0.34 + 0.22 * Math.cos(ang * 5 + phase));
-        x *= buttress;
-        z *= buttress;
+      const segIdx = Math.min(tSegs, Math.floor(i / ringStride));
+      const u = segIdx / tSegs;
+      curve.getPointAt(u, centerPt);
+      // Slight branch-collar swell near u=0, then natural smooth taper to tip
+      const collar = u < 0.14 ? (1.0 + (1.0 - u / 0.14) * 0.10) : 1.0;
+      const rad = (rStart * (1.0 - u) + rEnd * u) * collar;
+      pos.setXYZ(
+        i,
+        centerPt.x + (pos.getX(i) - centerPt.x) * rad,
+        centerPt.y + (pos.getY(i) - centerPt.y) * rad,
+        centerPt.z + (pos.getZ(i) - centerPt.z) * rad
+      );
+      if (uv) {
+        // Note: TubeGeometry maps uv.x along length and uv.y around circumference;
+        // swap so bark plates run longitudinally along the branch!
+        const uAlong = uv.getX(i);
+        const vAround = uv.getY(i);
+        uv.setXY(i, vAround * 0.65, uAlong * 0.95);
       }
+    }
+    weldSeamNormals(geo);
+    geo.userData.preserveNormals = true;
+    return geo;
+  }
 
-      // Natural S-bend along trunk height
-      const bendX = Math.sin(y * 1.35 + phase) * 0.095 - Math.sin(phase) * 0.095;
-      const bendZ = Math.cos(y * 1.15 + phase * 0.7) * 0.065 - Math.cos(phase * 0.7) * 0.065;
-      pos.setXYZ(i, x + bendX, y, z + bendZ);
+  // Natural Broadleaf Woodland Tree Trunk + 3..4 Curved Primary Limbs + 2..3 Secondary Branches + Baked Vertex AO
+  function createOrganicTreeTrunkGeometry(variantSeed) {
+    const v = ((variantSeed - 1) % 3) + 1; // 1, 2, 3
+    const phase = v * 2.15;
+    const trunkH = v === 1 ? 1.74 : (v === 2 ? 1.80 : 1.68);
+    const rootLobes = v === 2 ? 5 : 4;
+
+    function trunkCenterAt(y) {
+      return {
+        x: Math.sin(y * 1.08 + phase) * 0.082 - Math.sin(phase) * 0.082,
+        z: Math.cos(y * 0.92 + phase * 0.7) * 0.062 - Math.cos(phase * 0.7) * 0.062
+      };
     }
 
-    // Add 2 or 3 forked primary limbs reaching out from y = 1.65..2.35m
+    // Sturdy broadleaf trunk (24 radial x 16 height segments — completely smooth silhouette, zero reverse-cone spear!)
+    const trunkGeo = new THREE.CylinderGeometry(1.0, 1.0, trunkH, 24, 16, false);
+    trunkGeo.translate(0, trunkH * 0.5, 0);
+    const pos = trunkGeo.attributes.position;
+
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const radialLen = Math.hypot(vx, vz);
+      const ang = Math.atan2(vz, vx);
+
+      // Base radius profile: sturdy 0.26m waist -> 0.22m upper trunk -> gentle 1.08x crotch swell -> domed fork top
+      let baseR;
+      if (vy < 0.42) {
+        const t = vy / 0.42;
+        const s = t * t * (3 - 2 * t);
+        baseR = 0.345 * (1 - s) + 0.262 * s;
+      } else if (vy < trunkH - 0.22) {
+        const t = (vy - 0.42) / Math.max(0.1, (trunkH - 0.64));
+        baseR = 0.262 * (1 - t) + 0.220 * t;
+      } else if (vy < trunkH - 0.045) {
+        // Crotch collar swell (1.08x) where primary limbs emerge
+        const t = (vy - (trunkH - 0.22)) / 0.175;
+        baseR = 0.220 * (1.0 + Math.sin(t * Math.PI * 0.65) * 0.085);
+      } else {
+        // Rounded fork dome cap concealed inside branch junction
+        const t = Math.min(1, (vy - (trunkH - 0.045)) / 0.045);
+        baseR = 0.236 * Math.sqrt(Math.max(0.02, 1.0 - t * t));
+      }
+
+      // Gentle 4..5-direction root flare at ground level (max flare <= 1.21x, never spiky!)
+      let flare = 1.0;
+      if (vy < 0.40) {
+        const rt = 1.0 - vy / 0.40;
+        flare = 1.0 + rt * rt * (0.09 + 0.11 * Math.cos(ang * rootLobes + phase));
+      }
+      // Subtle organic oval trunk cross-section
+      const oval = 1.0 + 0.055 * Math.cos(ang * 2 + vy * 1.3 + phase);
+      const rScale = baseR * flare * oval;
+
+      const c = trunkCenterAt(vy);
+      if (radialLen > 1e-5) {
+        pos.setXYZ(i, c.x + (vx / radialLen) * rScale, vy, c.z + (vz / radialLen) * rScale);
+      } else {
+        pos.setXYZ(i, c.x, vy, c.z);
+      }
+    }
+    weldSeamNormals(trunkGeo);
+    trunkGeo.userData.preserveNormals = true;
+
     const parts = [trunkGeo];
-    const branchSpecs = variantSeed % 2 === 0
+
+    // 3 distinct tree limb architectures whose tips terminate deep inside the 7 canopy leaf boughs!
+    const primaryLimbConfigs = v === 1
       ? [
-        { y0: 1.78, angY: 0.35, tiltZ: -0.68, len: 1.05, r0: 0.105, r1: 0.055 },
-        { y0: 2.02, angY: 2.75, tiltZ: -0.62, len: 0.95, r0: 0.095, r1: 0.048 },
-        { y0: 2.15, angY: 4.80, tiltZ: -0.55, len: 0.82, r0: 0.085, r1: 0.044 }
+        { y0: 1.58, az: 0.28, spread: 0.76, hEnd: 2.18, r0: 0.146, r1: 0.056, bow: 0.12 },
+        { y0: 1.62, az: 1.88, spread: 0.72, hEnd: 2.24, r0: 0.140, r1: 0.054, bow: -0.10 },
+        { y0: 1.64, az: 3.48, spread: 0.74, hEnd: 2.20, r0: 0.142, r1: 0.055, bow: 0.11 },
+        { y0: 1.68, az: 4.92, spread: 0.62, hEnd: 2.44, r0: 0.130, r1: 0.052, bow: -0.08 }
+      ]
+      : v === 2
+        ? [
+          { y0: 1.64, az: 0.62, spread: 0.80, hEnd: 2.22, r0: 0.150, r1: 0.056, bow: -0.12 },
+          { y0: 1.68, az: 2.72, spread: 0.78, hEnd: 2.28, r0: 0.146, r1: 0.055, bow: 0.14 },
+          { y0: 1.72, az: 4.68, spread: 0.70, hEnd: 2.42, r0: 0.138, r1: 0.054, bow: -0.09 }
+        ]
+        : [
+          { y0: 1.52, az: 0.95, spread: 0.78, hEnd: 2.14, r0: 0.144, r1: 0.055, bow: 0.13 },
+          { y0: 1.56, az: 2.42, spread: 0.68, hEnd: 2.30, r0: 0.136, r1: 0.052, bow: -0.11 },
+          { y0: 1.58, az: 3.96, spread: 0.76, hEnd: 2.18, r0: 0.142, r1: 0.055, bow: 0.10 },
+          { y0: 1.62, az: 5.45, spread: 0.64, hEnd: 2.46, r0: 0.128, r1: 0.050, bow: -0.09 }
+        ];
+
+    primaryLimbConfigs.forEach(function (lc, idx) {
+      const c0 = trunkCenterAt(lc.y0);
+      const dx = Math.cos(lc.az);
+      const dz = Math.sin(lc.az);
+      const px = -dz * lc.bow;
+      const pz = dx * lc.bow;
+
+      const p0 = new THREE.Vector3(c0.x + dx * 0.04, lc.y0 - 0.03, c0.z + dz * 0.04);
+      const p1 = new THREE.Vector3(c0.x + dx * (lc.spread * 0.34) + px * 0.5, lc.y0 + (lc.hEnd - lc.y0) * 0.32, c0.z + dz * (lc.spread * 0.34) + pz * 0.5);
+      const p2 = new THREE.Vector3(c0.x + dx * (lc.spread * 0.72) + px, lc.y0 + (lc.hEnd - lc.y0) * 0.68, c0.z + dz * (lc.spread * 0.72) + pz);
+      const p3 = new THREE.Vector3(c0.x + dx * lc.spread + px * 0.7, lc.hEnd, c0.z + dz * lc.spread + pz * 0.7);
+
+      parts.push(createTaperedCurvedBranchGeometry([p0, p1, p2, p3], 14, 14, lc.r0, lc.r1));
+
+      // Secondary sub-branch forking off the first 2..3 primary limbs into upper/outer leaf clusters
+      if (idx < 3) {
+        const subAz = lc.az + (idx % 2 === 0 ? 0.58 : -0.55);
+        const sdx = Math.cos(subAz);
+        const sdz = Math.sin(subAz);
+        const sp0 = p1.clone().lerp(p2, 0.35);
+        const sp1 = new THREE.Vector3(sp0.x + sdx * 0.22, sp0.y + 0.20, sp0.z + sdz * 0.22);
+        const sp2 = new THREE.Vector3(sp0.x + sdx * 0.44, sp0.y + 0.46, sp0.z + sdz * 0.44);
+        parts.push(createTaperedCurvedBranchGeometry([sp0, sp1, sp2], 10, 10, 0.076, 0.032));
+      }
+    });
+
+    const merged = mergeBufferGeometriesSimple(parts);
+
+    // Bake Vertex Color AO: damp mossy root grounding (y < 0.35m) + branch crotch underside + deep canopy occlusion (y > 1.85m)
+    const mPos = merged.attributes.position;
+    const mNorm = merged.attributes.normal;
+    const mCol = merged.attributes.color;
+    for (let i = 0; i < mPos.count; i++) {
+      const y = mPos.getY(i);
+      const ny = mNorm.getY(i);
+      let rMul = 1.0;
+      let gMul = 1.0;
+      let bMul = 1.0;
+
+      if (y < 0.36) {
+        const t = Math.max(0, y / 0.36);
+        const rootAo = 0.62 + 0.38 * (t * t * (3 - 2 * t));
+        rMul *= rootAo * 0.96;
+        gMul *= rootAo * 1.01;
+        bMul *= rootAo * 0.93;
+      }
+      if (y > 1.38 && ny < -0.05) {
+        // Underside of branch forks shaded from sky
+        const underAo = 1.0 - Math.min(0.26, (-ny - 0.05) * 0.30);
+        rMul *= underAo;
+        gMul *= underAo;
+        bMul *= underAo;
+      }
+      if (y > 1.76) {
+        // Limb tips disappearing into deep dark leaf foliage shadow
+        const canT = Math.min(1.0, (y - 1.76) / 0.56);
+        const canAo = 1.0 - canT * 0.40;
+        rMul *= canAo * 0.97;
+        gMul *= canAo;
+        bMul *= canAo * 0.98;
+      }
+
+      mCol.setXYZ(i, rMul, gMul, bMul);
+    }
+    mCol.needsUpdate = true;
+    return merged;
+  }
+
+  // Sculpted Multi-Lobe Tree Canopy Leaf Bough Geometry with Baked Bottom-to-Crown Vertex Shading
+  function createTreeCanopyClusterGeometry() {
+    const subBoughs = [
+      { ox: 0.00, oy: 0.00, oz: 0.00, rx: 0.84, ry: 0.68, rz: 0.80, ph: 0.4 },
+      { ox: -0.34, oy: -0.08, oz: 0.22, rx: 0.56, ry: 0.48, rz: 0.54, ph: 1.9 },
+      { ox: 0.36, oy: -0.05, oz: -0.18, rx: 0.54, ry: 0.46, rz: 0.52, ph: 3.3 },
+      { ox: 0.05, oy: 0.24, oz: 0.14, rx: 0.52, ry: 0.44, rz: 0.50, ph: 4.7 }
+    ];
+
+    const parts = subBoughs.map(function (sb) {
+      const g = new THREE.SphereGeometry(1.0, 18, 14);
+      const p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i);
+        const y = p.getY(i);
+        const z = p.getZ(i);
+        const lobe =
+          1.0 +
+          0.14 * Math.sin(x * 4.2 + sb.ph) * Math.cos(z * 4.0 - sb.ph * 0.6) +
+          0.09 * Math.cos(y * 5.2 + x * 3.1) +
+          0.06 * Math.sin(z * 6.4 - y * 4.3);
+        p.setXYZ(
+          i,
+          sb.ox + x * sb.rx * lobe,
+          sb.oy + y * sb.ry * lobe,
+          sb.oz + z * sb.rz * lobe
+        );
+      }
+      g.computeVertexNormals();
+      g.userData.preserveNormals = true;
+      return g;
+    });
+
+    const merged = mergeBufferGeometriesSimple(parts);
+    const mPos = merged.attributes.position;
+    const mNorm = merged.attributes.normal;
+    const mCol = merged.attributes.color;
+    for (let i = 0; i < mPos.count; i++) {
+      const y = mPos.getY(i);
+      const ny = mNorm.getY(i);
+      // Deep cool leaf shadow underneath (0.64) -> bright warm sun-kissed crown top (1.12)
+      const hNorm = Math.max(0, Math.min(1, (y + 0.62) / 1.35));
+      const nLift = Math.max(0, ny) * 0.16 - Math.max(0, -ny) * 0.16;
+      const shade = Math.max(0.58, Math.min(1.14, 0.66 + hNorm * 0.36 + nLift));
+      mCol.setXYZ(
+        i,
+        shade * (0.94 + hNorm * 0.10),
+        shade * 1.00,
+        shade * (1.03 - hNorm * 0.10)
+      );
+    }
+    mCol.needsUpdate = true;
+    return merged;
+  }
+
+  // Helper: Sculpted Curved 3D Pointed Leaf-Tuft Blade for Woodland Shrub Silhouettes
+  function createCurvedLeafBladeGeometry(len, wid, archAmt) {
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0);
+    shape.quadraticCurveTo(len * 0.38, wid, len, 0);
+    shape.quadraticCurveTo(len * 0.38, -wid, 0, 0);
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.012,
+      bevelEnabled: true,
+      bevelThickness: 0.003,
+      bevelSize: 0.003,
+      bevelSegments: 1,
+      curveSegments: 6
+    });
+    geo.translate(0, 0, -0.006);
+    // Lay blade horizontally along +X (width along Z, thickness along Y) and arch tip gently downward
+    geo.rotateX(-Math.PI * 0.5);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const u = Math.max(0, x / Math.max(0.01, len));
+      const cup = Math.abs(z) * 0.18;
+      const droop = -u * u * (archAmt || 0.045) + Math.sin(u * Math.PI) * 0.018;
+      pos.setY(i, pos.getY(i) + droop + cup);
+    }
+    applyWorldBoxUVs(geo, 3.2);
+    geo.computeVertexNormals();
+    geo.userData.preserveNormals = true;
+    return geo;
+  }
+
+  // Multi-Layered Woodland Shrub Geometry (5 asymmetric overlapping leaf mounds + 16 protruding 3D leaf blades + 3-tier vertex colors!)
+  function createLayeredWoodlandShrubGeometry(variantSeed) {
+    const rng = makeRng(4100 + variantSeed * 197);
+    const parts = [];
+
+    const moundSpecs = variantSeed === 1
+      ? [
+        { ox: -0.28, oy: 0.28, oz: 0.16, rx: 0.48, ry: 0.34, rz: 0.44 },
+        { ox: 0.30, oy: 0.26, oz: 0.12, rx: 0.45, ry: 0.32, rz: 0.42 },
+        { ox: -0.06, oy: 0.27, oz: -0.28, rx: 0.46, ry: 0.33, rz: 0.42 },
+        { ox: 0.24, oy: 0.30, oz: -0.20, rx: 0.38, ry: 0.30, rz: 0.36 },
+        { ox: -0.05, oy: 0.50, oz: 0.02, rx: 0.44, ry: 0.36, rz: 0.40 }
       ]
       : [
-        { y0: 1.70, angY: 1.10, tiltZ: -0.72, len: 1.12, r0: 0.110, r1: 0.052 },
-        { y0: 1.98, angY: 3.95, tiltZ: -0.60, len: 0.98, r0: 0.098, r1: 0.048 }
+        { ox: -0.32, oy: 0.26, oz: -0.08, rx: 0.46, ry: 0.32, rz: 0.44 },
+        { ox: 0.26, oy: 0.28, oz: 0.20, rx: 0.48, ry: 0.34, rz: 0.42 },
+        { ox: 0.18, oy: 0.25, oz: -0.26, rx: 0.42, ry: 0.30, rz: 0.40 },
+        { ox: -0.14, oy: 0.46, oz: 0.14, rx: 0.42, ry: 0.35, rz: 0.38 },
+        { ox: 0.16, oy: 0.52, oz: -0.04, rx: 0.36, ry: 0.32, rz: 0.35 }
       ];
 
-    branchSpecs.forEach(function (bs) {
-      const bGeo = new THREE.CylinderGeometry(bs.r1, bs.r0, bs.len, 12, 4, false);
-      bGeo.translate(0, bs.len * 0.5, 0);
-      bGeo.rotateZ(bs.tiltZ);
-      bGeo.rotateY(bs.angY);
-      const bxOff = Math.sin(bs.y0 * 1.35 + phase) * 0.095 - Math.sin(phase) * 0.095;
-      const bzOff = Math.cos(bs.y0 * 1.15 + phase * 0.7) * 0.065 - Math.cos(phase * 0.7) * 0.065;
-      bGeo.translate(bxOff, bs.y0, bzOff);
-      parts.push(bGeo);
+    moundSpecs.forEach(function (ms, mIdx) {
+      const mGeo = new THREE.SphereGeometry(1.0, 18, 14);
+      const p = mGeo.attributes.position;
+      const ph = mIdx * 1.7 + variantSeed;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i);
+        const y = p.getY(i);
+        const z = p.getZ(i);
+        const sculpt =
+          1.0 +
+          0.16 * Math.sin(x * 4.5 + ph) * Math.cos(z * 4.3 - ph * 0.7) +
+          0.10 * Math.cos(y * 5.6 + z * 3.4);
+        p.setXYZ(
+          i,
+          ms.ox + x * ms.rx * sculpt,
+          Math.max(0.01, ms.oy + y * ms.ry * sculpt),
+          ms.oz + z * ms.rz * sculpt
+        );
+      }
+      mGeo.computeVertexNormals();
+      mGeo.userData.preserveNormals = true;
+      ensureVertexColors(mGeo, 0.86, 0.92, 0.82);
+
+      // Bake deep interior/skirt shadow -> sunlit upper mound gradient
+      const c = mGeo.attributes.color;
+      const n = mGeo.attributes.normal;
+      for (let i = 0; i < p.count; i++) {
+        const wy = p.getY(i);
+        const wr = Math.hypot(p.getX(i), p.getZ(i));
+        const ny = n.getY(i);
+        const hT = Math.max(0, Math.min(1, (wy - 0.06) / 0.72));
+        const coreOcclusion = wr < 0.28 && wy < 0.38 ? 0.76 : 1.0;
+        if (hT < 0.42 || ny < -0.15) {
+          const u = Math.min(1, hT / 0.42);
+          c.setXYZ(
+            i,
+            (0.42 * (1 - u) + 0.84 * u) * coreOcclusion,
+            (0.52 * (1 - u) + 0.90 * u) * coreOcclusion,
+            (0.50 * (1 - u) + 0.82 * u) * coreOcclusion
+          );
+        } else {
+          const u = (hT - 0.42) / 0.58;
+          const sunLift = Math.max(0, ny) * 0.14;
+          c.setXYZ(
+            i,
+            0.84 + (0.26 + sunLift) * u,
+            0.90 + (0.24 + sunLift) * u,
+            0.82 + 0.03 * u
+          );
+        }
+      }
+      parts.push(mGeo);
     });
+
+    // 16 Protruding 3D Pointed Leaf-Tuft Blades breaking the outer & upper silhouette!
+    const bladeCount = 16;
+    for (let b = 0; b < bladeCount; b++) {
+      const isCrownBlade = b >= 11;
+      const len = 0.18 + rng() * 0.065;
+      const wid = 0.052 + rng() * 0.018; // half-width -> full width 0.104..0.14m
+      const bladeGeo = createCurvedLeafBladeGeometry(len, wid, 0.042);
+
+      const az = (b / (isCrownBlade ? 5 : 11)) * Math.PI * 2 + (rng() - 0.5) * 0.34 + variantSeed * 0.8;
+      const pitchUp = isCrownBlade ? (0.52 + rng() * 0.32) : (0.14 + rng() * 0.34);
+      const roll = (rng() - 0.5) * 0.36;
+      const anchorR = isCrownBlade ? (0.14 + rng() * 0.16) : (0.48 + rng() * 0.14);
+      const anchorY = isCrownBlade ? (0.58 + rng() * 0.14) : (0.20 + (b % 3) * 0.11 + rng() * 0.08);
+
+      bladeGeo.rotateX(roll);
+      bladeGeo.rotateZ(pitchUp);
+      bladeGeo.rotateY(-az);
+      bladeGeo.translate(Math.cos(az) * anchorR, anchorY, Math.sin(az) * anchorR);
+
+      // Fresh sun-warmed young-leaf tint on protruding blades (darker at base stem, bright yellow-green at tip!)
+      ensureVertexColors(bladeGeo, 1.12, 1.16, 0.85);
+      const bp = bladeGeo.attributes.position;
+      const bc = bladeGeo.attributes.color;
+      for (let i = 0; i < bp.count; i++) {
+        const dCenter = Math.hypot(bp.getX(i), bp.getZ(i));
+        const tipT = Math.max(0, Math.min(1, (dCenter - anchorR + 0.04) / len));
+        bc.setXYZ(
+          i,
+          0.74 + 0.42 * tipT,
+          0.84 + 0.34 * tipT,
+          0.72 + 0.14 * tipT
+        );
+      }
+      parts.push(bladeGeo);
+    }
 
     return mergeBufferGeometriesSimple(parts);
   }
 
-  // Sculpted High-Subdivision Organic Foliage Cluster (Icosahedron detail=3 -> smooth natural leaf boughs, zero raw spheres & zero flat low-poly facets!)
-  function createOrganicFoliageClusterGeometry() {
-    const geo = new THREE.SphereGeometry(0.88, 22, 16);
-    const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const y = pos.getY(i);
-      const z = pos.getZ(i);
-      const bump =
-        1.0 +
-        0.12 * Math.sin(x * 3.8 + 0.5) * Math.cos(z * 3.6 - 0.3) +
-        0.08 * Math.cos(y * 4.6 + x * 2.5) +
-        0.05 * Math.sin(z * 5.8 - y * 3.2);
-      pos.setXYZ(i, x * bump * 1.14, y * bump * 0.84, z * bump * 1.10);
-    }
-    geo.computeVertexNormals();
-    return geo;
-  }
-
-  // 3-Blade Curved Tapered Grass Tuft Clump Geometry (height ~0.22m, zero discs!)
+  // 4-Blade Curved Tapered Grass Tuft Clump Geometry
   function createGrassTuftGeometry() {
     const blades = [];
     for (let b = 0; b < 4; b++) {
       const h = 0.19 + (b % 2) * 0.055;
-      const blade = new THREE.ConeGeometry(0.032, h, 4, 4);
+      const blade = new THREE.ConeGeometry(0.032, h, 5, 4);
       blade.translate(0, h * 0.5, 0);
       const pos = blade.attributes.position;
       for (let i = 0; i < pos.count; i++) {
@@ -1930,12 +2513,14 @@
       blade.rotateZ(-0.22 - (b % 2) * 0.12);
       blade.rotateY((b / 4) * Math.PI * 2 + 0.4);
       blade.translate(Math.cos(b * 1.6) * 0.025, 0, Math.sin(b * 1.6) * 0.025);
+      blade.computeVertexNormals();
+      blade.userData.preserveNormals = true;
       blades.push(blade);
     }
     return mergeBufferGeometriesSimple(blades);
   }
 
-  // Stemmed 5-Petal Wildflower Geometry emerging from grass clumps
+  // Stemmed 5-Petal Wildflower Geometry
   function createStemmedWildflowerGeometry() {
     const parts = [];
     const stemCurve = new THREE.CatmullRomCurve3([
@@ -1960,7 +2545,7 @@
     return mergeBufferGeometriesSimple(parts);
   }
 
-  // Curled Fallen Forest Leaf Geometry (0.13m x 0.075m x 0.008m)
+  // Curled Fallen Forest Leaf Geometry
   function createFallenLeafGeometry() {
     const shape = new THREE.Shape();
     shape.moveTo(-0.065, 0);
@@ -1986,6 +2571,102 @@
     return applyWorldBoxUVs(geo, 6.0);
   }
 
+  // Subdivided Organic Courtyard Stone Pad Geometry (18 radial rings x 72 angular segments so under-roof sky occlusion bakes smoothly!)
+  function createSubdividedCourtyardPadGeometry() {
+    const radialRings = 18;
+    const angSegs = 72;
+    const maxR = 5.52;
+    const positions = [];
+    const uvs = [];
+    const colors = [];
+    const indices = [];
+
+    function smoothstep(edge0, edge1, val) {
+      const t = Math.max(0, Math.min(1, (val - edge0) / Math.max(1e-5, edge1 - edge0)));
+      return t * t * (3 - 2 * t);
+    }
+
+    function evalCourtyardVertex(rBase, ang, yBase) {
+      let x = Math.cos(ang) * rBase;
+      let z = Math.sin(ang) * rBase;
+      let y = yBase;
+      if (rBase > 2.2) {
+        const wobble =
+          0.20 * Math.sin(ang * 5 + 0.7) +
+          0.11 * Math.cos(ang * 9 - 1.2) +
+          0.06 * Math.sin(ang * 13 + 2.1);
+        const scaleR = (rBase + wobble * (rBase / maxR)) / Math.max(0.001, rBase);
+        x *= scaleR;
+        z *= scaleR;
+        if (rBase > 5.20 && yBase > -0.02) {
+          y = -0.024 * ((rBase - 5.20) / (maxR - 5.20));
+        }
+      }
+
+      // Under-canopy Sky Occlusion (|x| < 2.65, z in [-1.60, +1.05], 0.70m feathered transition -> cool shaded [0.66, 0.67, 0.70])
+      const dxOut = Math.max(0, Math.abs(x) - 2.65);
+      const dzOut = z < -1.60 ? (-1.60 - z) : (z > 1.05 ? (z - 1.05) : 0);
+      const outDist = Math.hypot(dxOut, dzOut);
+      const sunOpen = smoothstep(0.0, 0.70, outDist);
+
+      // Subtle localized wear under counter & crates
+      const wearDist = Math.hypot(x * 0.68, z - 0.55);
+      const wear = wearDist < 2.8 ? (0.90 + 0.10 * (wearDist / 2.8)) : 1.0;
+
+      const cr = (0.66 * (1 - sunOpen) + 1.00 * sunOpen) * wear;
+      const cg = (0.67 * (1 - sunOpen) + 1.00 * sunOpen) * wear;
+      const cb = (0.70 * (1 - sunOpen) + 1.00 * sunOpen) * wear;
+
+      positions.push(x, y, z);
+      uvs.push(x / 3.4 + 0.5, z / 3.4 + 0.5);
+      colors.push(cr, cg, cb);
+    }
+
+    // Center vertex (index 0)
+    evalCourtyardVertex(0, 0, 0.0);
+
+    // 18 concentric top rings + 1 outer skirt bottom ring (index 19) at y = -0.085m
+    const ringStride = angSegs + 1;
+    for (let ri = 1; ri <= radialRings + 1; ri++) {
+      const isSkirt = ri === radialRings + 1;
+      const rVal = isSkirt ? (maxR + 0.14) : ((ri / radialRings) * maxR);
+      const yVal = isSkirt ? -0.085 : 0.0;
+      for (let ai = 0; ai <= angSegs; ai++) {
+        const ang = (ai / angSegs) * Math.PI * 2;
+        evalCourtyardVertex(rVal, ang, yVal);
+      }
+    }
+
+    // Note on winding: (cos(a), 0, sin(a)) sweeps clockwise from +Y view as `a` increases,
+    // so (0, b, a) and (a, c, b) give upward +Y normals!
+    for (let ai = 0; ai < angSegs; ai++) {
+      const v1 = 1 + ai;
+      const v2 = 1 + ai + 1;
+      indices.push(0, v2, v1);
+    }
+
+    for (let ri = 1; ri <= radialRings; ri++) {
+      const rowA = 1 + (ri - 1) * ringStride;
+      const rowB = 1 + ri * ringStride;
+      for (let ai = 0; ai < angSegs; ai++) {
+        const a0 = rowA + ai;
+        const a1 = rowA + ai + 1;
+        const b0 = rowB + ai;
+        const b1 = rowB + ai + 1;
+        indices.push(a0, a1, b0);
+        indices.push(a1, b1, b0);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setIndex(indices);
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   // Distant Mountain/Hill Ring Mesh with Vertex Colors for Atmospheric Perspective
   function createDistantHillRingMesh(radius, minH, maxH, seed, mat) {
     const segsR = 96;
@@ -1996,7 +2677,7 @@
 
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
-      const yNorm = pos.getY(i) + 0.5; // 0..1
+      const yNorm = pos.getY(i) + 0.5;
       const z = pos.getZ(i);
       const ang = Math.atan2(z, x);
 
@@ -2006,13 +2687,11 @@
         0.15 * Math.cos(ang * 9 - seed * 1.4) +
         0.09 * Math.sin(ang * 15 + seed * 0.7);
       const h = minH + ridge * (maxH - minH);
-      // Taper gently in front behind camera so focus is on northern horizon
       const backWeight = z < 4.0 ? 1.0 : Math.max(0.25, 1.0 - (z - 4.0) / (radius * 0.9));
       const finalY = -0.6 + yNorm * h * backWeight;
       pos.setY(i, finalY);
 
-      // Darker forest base, slightly mist-lit ridge crest
-      const cShade = 0.68 + yNorm * 0.34;
+      const cShade = 0.64 + yNorm * 0.36;
       colors[i * 3] = cShade;
       colors[i * 3 + 1] = cShade * 1.02;
       colors[i * 3 + 2] = cShade * 1.05;
@@ -2028,11 +2707,14 @@
   // -------------------------------------------------------------------------
   // 9. Layered World Environment, Workbench Planks, Open Crates & 3 Stage Sets
   // -------------------------------------------------------------------------
-  function buildWorldEnvironment(scene, mats, aoMat) {
+  function buildWorldEnvironment(scene, mats, aoMat, rectAoMat) {
     const world = new THREE.Group();
     scene.add(world);
+    const boxAo = rectAoMat || aoMat;
     const rng = makeRng(2026);
     const dummy = new THREE.Object3D();
+    const localDummy = new THREE.Object3D();
+    const finalMat = new THREE.Matrix4();
     const tmpColor = new THREE.Color();
 
     // ---- A1. Outer Rolling Meadow & Woodland Humus Terrain (64x64m, 72x72 segs) ----
@@ -2047,11 +2729,10 @@
       oPos.setY(i, y);
 
       const r = Math.hypot(x, z);
-      // Bake rich woodland canopy shade under the rear tree belt (r = 7.0..14.5m, z < 0)
       let shade = 1.0;
-      if (z < 0.5 && r > 5.8 && r < 15.5) {
-        const ringT = 1.0 - Math.abs(r - 10.2) / 5.2;
-        shade = 1.0 - Math.max(0, ringT) * 0.38;
+      if (z < 0.5 && r > 5.6 && r < 16.0) {
+        const ringT = 1.0 - Math.abs(r - 10.2) / 5.4;
+        shade = 1.0 - Math.max(0, ringT) * 0.44;
       }
       oColors[i * 3] = shade;
       oColors[i * 3 + 1] = shade;
@@ -2063,49 +2744,8 @@
     groundOuterMesh.receiveShadow = true;
     world.add(groundOuterMesh);
 
-    // ---- A2. Irregular Voronoi Flagstone Courtyard Slab (r ≈ 5.5m, organic rim & world XZ UVs) ----
-    const padGeo = new THREE.CylinderGeometry(5.5, 5.65, 0.08, 64, 1);
-    padGeo.translate(0, -0.04, 0); // Top surface strictly at y = 0.00m
-    const pPos = padGeo.attributes.position;
-    const pUvs = new Float32Array(pPos.count * 2);
-    const pColors = new Float32Array(pPos.count * 3);
-
-    for (let i = 0; i < pPos.count; i++) {
-      let x = pPos.getX(i);
-      let y = pPos.getY(i);
-      let z = pPos.getZ(i);
-      const r = Math.hypot(x, z);
-      const ang = Math.atan2(z, x);
-
-      if (r > 2.2) {
-        const wobble =
-          0.20 * Math.sin(ang * 5 + 0.7) +
-          0.11 * Math.cos(ang * 9 - 1.2) +
-          0.06 * Math.sin(ang * 13 + 2.1);
-        const scaleR = (r + wobble * (r / 5.5)) / Math.max(0.001, r);
-        x *= scaleR;
-        z *= scaleR;
-        if (r > 5.15 && y > -0.02) {
-          y = -0.028; // Subtle organic edge bevel into meadow soil
-        }
-      }
-      pPos.setXYZ(i, x, y, z);
-
-      // World XZ planar projection (3.4m tile period -> stones are realistic 0.35..0.75m)
-      pUvs[i * 2] = x / 3.4 + 0.5;
-      pUvs[i * 2 + 1] = z / 3.4 + 0.5;
-
-      // Grounded wear darkening beneath workbench & guest stools (r < 2.7m)
-      const wearDist = Math.hypot(x * 0.75, z - 0.15);
-      const wearFactor = wearDist < 2.7 ? (0.82 + 0.18 * (wearDist / 2.7)) : 1.0;
-      pColors[i * 3] = wearFactor;
-      pColors[i * 3 + 1] = wearFactor;
-      pColors[i * 3 + 2] = wearFactor;
-    }
-    padGeo.setAttribute('uv', new THREE.BufferAttribute(pUvs, 2));
-    padGeo.setAttribute('color', new THREE.BufferAttribute(pColors, 3));
-    padGeo.computeVertexNormals();
-
+    // ---- A2. Irregular Voronoi Flagstone Courtyard Slab with Baked Under-Roof Sky Occlusion ----
+    const padGeo = createSubdividedCourtyardPadGeometry();
     const groundMesh = new THREE.Mesh(padGeo, mats.get('mat_ground_courtyard'));
     groundMesh.receiveShadow = true;
     world.add(groundMesh);
@@ -2121,7 +2761,6 @@
     for (let i = 0; i < 24; i++) {
       let sx, sz, sy, rotY, scX, scZ;
       if (i < 13) {
-        // S-curve forest path from z = -11.5m into courtyard edge z = -4.8m
         const t = i / 12;
         sz = -11.5 + t * 6.7;
         sx = 0.35 + Math.sin(t * Math.PI * 1.85) * 0.85 + (i % 2 === 0 ? -0.16 : 0.16);
@@ -2130,7 +2769,6 @@
         scX = 1.05 + rng() * 0.45;
         scZ = 0.95 + rng() * 0.35;
       } else {
-        // Natural mossy curb fieldstones tucked along the courtyard rim
         const bi = i - 13;
         const ang = Math.PI * 0.82 + (bi / 10) * Math.PI * 1.36;
         const rad = 5.38 + (rng() - 0.5) * 0.32;
@@ -2154,16 +2792,16 @@
     steppingStoneInst.instanceColor.needsUpdate = true;
     world.add(steppingStoneInst);
 
-    // ---- B1. Non-Grid Organic Woodland (24 Trees in 3 Natural Groves, 2 Branching Trunk Variants) ----
+    // ---- B1. Organic Broadleaf Woodland (24 Trees across 3 Trunk Architectures x 8 + 7 Canopy Boughs per Tree!) ----
     const treePlacements = [
-      // Left Grove (9 trees: x in [-11.5, -3.8], z in [-3.4, -11.8])
+      // Left Grove (9 trees)
       { x: -4.4, z: -3.7 }, { x: -6.3, z: -4.4 }, { x: -8.6, z: -3.8 },
       { x: -5.4, z: -6.6 }, { x: -7.9, z: -6.9 }, { x: -10.8, z: -6.1 },
       { x: -4.8, z: -9.4 }, { x: -7.4, z: -10.3 }, { x: -10.6, z: -10.8 },
-      // Center Path-Flanking Deep Grove (5 trees leaving center path x ≈ -0.6..+1.4 open!)
+      // Center Path-Flanking Deep Grove (5 trees leaving forest path x ≈ -0.6..+1.4 open)
       { x: -2.2, z: -8.6 }, { x: 2.3, z: -8.9 },
       { x: -1.8, z: -12.4 }, { x: 2.6, z: -12.8 }, { x: -3.2, z: -14.5 },
-      // Right Grove (10 trees: x in [+3.6, +11.8], z in [-3.2, -12.2])
+      // Right Grove (10 trees)
       { x: 4.3, z: -3.5 }, { x: 6.2, z: -4.2 }, { x: 8.8, z: -3.6 },
       { x: 5.1, z: -6.3 }, { x: 7.6, z: -6.7 }, { x: 10.7, z: -5.8 },
       { x: 4.5, z: -9.2 }, { x: 7.1, z: -9.8 }, { x: 9.8, z: -9.4 }, { x: 6.2, z: -12.2 }
@@ -2171,46 +2809,54 @@
 
     const trunkGeoA = createOrganicTreeTrunkGeometry(1);
     const trunkGeoB = createOrganicTreeTrunkGeometry(2);
-    const countA = Math.ceil(treePlacements.length / 2);
-    const countB = Math.floor(treePlacements.length / 2);
-    const trunkInstA = new THREE.InstancedMesh(trunkGeoA, mats.get('mat_wood_tree_bark'), countA);
-    const trunkInstB = new THREE.InstancedMesh(trunkGeoB, mats.get('mat_wood_tree_bark'), countB);
-    trunkInstA.castShadow = trunkInstB.castShadow = true;
-    trunkInstA.receiveShadow = trunkInstB.receiveShadow = true;
+    const trunkGeoC = createOrganicTreeTrunkGeometry(3);
+    const barkVcMat = mats.get('mat_wood_tree_bark_vc');
 
-    const foliageClusterGeo = createOrganicFoliageClusterGeometry();
-    const clustersPerTree = 5;
+    const trunkInstA = new THREE.InstancedMesh(trunkGeoA, barkVcMat, 8);
+    const trunkInstB = new THREE.InstancedMesh(trunkGeoB, barkVcMat, 8);
+    const trunkInstC = new THREE.InstancedMesh(trunkGeoC, barkVcMat, 8);
+    [trunkInstA, trunkInstB, trunkInstC].forEach(function (inst) {
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+    });
+
+    const treeCanopyGeo = createTreeCanopyClusterGeometry();
+    const clustersPerTree = 7;
     const foliageInst = new THREE.InstancedMesh(
-      foliageClusterGeo,
-      mats.get('mat_foliage_green'),
+      treeCanopyGeo,
+      mats.get('mat_foliage_tree_canopy'),
       treePlacements.length * clustersPerTree
     );
     foliageInst.castShadow = true;
     foliageInst.receiveShadow = true;
 
+    // 7 Local-space canopy leaf boughs enveloping the curved primary/secondary limb tips!
     const canopyTiers = [
-      // Deep lower shadow boughs
-      { ox: -0.52, oy: 1.92, oz: 0.24, sc: 0.92, rgb: TEX.oklchRgb(0.32, 0.12, 145) },
-      { ox: 0.54, oy: 1.98, oz: -0.22, sc: 0.88, rgb: TEX.oklchRgb(0.34, 0.13, 143) },
-      // Mid-level rich leaf masses
-      { ox: -0.22, oy: 2.38, oz: -0.44, sc: 0.96, rgb: TEX.oklchRgb(0.45, 0.16, 139) },
-      { ox: 0.28, oy: 2.46, oz: 0.36, sc: 0.86, rgb: TEX.oklchRgb(0.48, 0.16, 136) },
-      // Sun-kissed crown top
-      { ox: 0.04, oy: 2.92, oz: -0.04, sc: 0.80, rgb: TEX.oklchRgb(0.58, 0.17, 126) }
+      // 3 Deep lower shadow boughs wrapping primary limb terminations
+      { ox: 0.66, oy: 2.08, oz: 0.18, sc: 0.96, rgb: TEX.oklchRgb(0.28, 0.11, 148) },
+      { ox: -0.54, oy: 2.12, oz: 0.44, sc: 0.94, rgb: TEX.oklchRgb(0.30, 0.11, 147) },
+      { ox: -0.34, oy: 2.10, oz: -0.60, sc: 0.95, rgb: TEX.oklchRgb(0.27, 0.11, 149) },
+      // 2 Mid-level lush canopy masses
+      { ox: 0.42, oy: 2.48, oz: -0.38, sc: 0.92, rgb: TEX.oklchRgb(0.43, 0.15, 139) },
+      { ox: -0.36, oy: 2.54, oz: 0.12, sc: 0.90, rgb: TEX.oklchRgb(0.46, 0.15, 136) },
+      // 2 Sun-kissed upper crown boughs
+      { ox: 0.18, oy: 2.88, oz: 0.16, sc: 0.84, rgb: TEX.oklchRgb(0.56, 0.17, 125) },
+      { ox: -0.10, oy: 3.04, oz: -0.14, sc: 0.78, rgb: TEX.oklchRgb(0.60, 0.17, 122) }
     ];
 
     let idxA = 0;
     let idxB = 0;
+    let idxC = 0;
     treePlacements.forEach(function (tp, tIdx) {
-      const tx = tp.x + (rng() - 0.5) * 0.45;
-      const tz = tp.z + (rng() - 0.5) * 0.45;
-      const ty = Math.max(-0.04, terrainHeightAt(tx, tz)) - 0.05;
+      const tx = tp.x + (rng() - 0.5) * 0.42;
+      const tz = tp.z + (rng() - 0.5) * 0.42;
+      const ty = Math.max(-0.04, terrainHeightAt(tx, tz)) - 0.04;
 
-      const scX = 0.70 + rng() * 0.82;
-      const scZ = scX * (0.84 + rng() * 0.32); // Elliptical organic trunk cross-section
-      const scY = 0.80 + rng() * 0.66;
-      const tiltX = -0.10 + rng() * 0.18;
-      const tiltZ = -0.12 + rng() * 0.24;
+      const scX = 0.76 + rng() * 0.68;
+      const scZ = scX * (0.88 + rng() * 0.24);
+      const scY = 0.84 + rng() * 0.58;
+      const tiltX = -0.07 + rng() * 0.14;
+      const tiltZ = -0.08 + rng() * 0.16;
       const yaw = rng() * Math.PI * 2;
 
       dummy.position.set(tx, ty, tz);
@@ -2218,59 +2864,65 @@
       dummy.scale.set(scX, scY, scZ);
       dummy.updateMatrix();
 
-      const barkShade = 0.82 + rng() * 0.34;
-      tmpColor.setRGB(barkShade, barkShade * (0.95 + rng() * 0.08), barkShade * 0.90);
+      const barkShade = 0.86 + rng() * 0.28;
+      tmpColor.setRGB(barkShade, barkShade * (0.96 + rng() * 0.06), barkShade * 0.92);
 
-      if (tIdx % 2 === 0) {
+      const vMod = tIdx % 3;
+      if (vMod === 0) {
         trunkInstA.setMatrixAt(idxA, dummy.matrix);
         trunkInstA.setColorAt(idxA, tmpColor);
         idxA++;
-      } else {
+      } else if (vMod === 1) {
         trunkInstB.setMatrixAt(idxB, dummy.matrix);
         trunkInstB.setColorAt(idxB, tmpColor);
         idxB++;
+      } else {
+        trunkInstC.setMatrixAt(idxC, dummy.matrix);
+        trunkInstC.setColorAt(idxC, tmpColor);
+        idxC++;
       }
 
-      // 5 asymmetrically layered, 3-tone shaded foliage clusters per tree
-      const avgW = (scX + scZ) * 0.5;
+      // Hue family shift per tree (warm spring oak vs classic woodland vs deep emerald)
+      const treeHueDelta = (tIdx % 3 === 0) ? -6 : (tIdx % 3 === 1 ? 0 : 7);
+
+      // Transform every canopy cluster directly by dummy.matrix so tilted trunks & branch tips never drift apart!
       for (let c = 0; c < clustersPerTree; c++) {
         const tier = canopyTiers[c];
-        const rotAng = yaw + (rng() - 0.5) * 0.4;
-        const rx = tier.ox * Math.cos(rotAng) - tier.oz * Math.sin(rotAng);
-        const rz = tier.ox * Math.sin(rotAng) + tier.oz * Math.cos(rotAng);
-
-        dummy.position.set(
-          tx + rx * avgW + Math.sin(tiltZ) * -tier.oy * scY * 0.5,
-          ty + tier.oy * scY,
-          tz + rz * avgW + Math.sin(tiltX) * tier.oy * scY * 0.5
+        localDummy.position.set(
+          tier.ox + (rng() - 0.5) * 0.10,
+          tier.oy + (rng() - 0.5) * 0.08,
+          tier.oz + (rng() - 0.5) * 0.10
         );
-        dummy.rotation.set(rng() * 0.5, rng() * 6.28, rng() * 0.5);
-        const fScale = tier.sc * (0.82 + avgW * 0.34) * (0.90 + rng() * 0.22);
-        dummy.scale.set(fScale * (0.92 + rng() * 0.18), fScale * (0.84 + rng() * 0.18), fScale * (0.92 + rng() * 0.18));
-        dummy.updateMatrix();
+        localDummy.rotation.set((rng() - 0.5) * 0.32, rng() * Math.PI * 2, (rng() - 0.5) * 0.32);
+        const cs = tier.sc * (0.92 + rng() * 0.18);
+        localDummy.scale.set(cs * (0.95 + rng() * 0.12), cs * (0.88 + rng() * 0.14), cs * (0.95 + rng() * 0.12));
+        localDummy.updateMatrix();
 
+        finalMat.multiplyMatrices(dummy.matrix, localDummy.matrix);
         const fIdx = tIdx * clustersPerTree + c;
-        foliageInst.setMatrixAt(fIdx, dummy.matrix);
-        const jitter = 0.92 + rng() * 0.16;
-        tmpColor.setRGB(
-          (tier.rgb[0] / 255) * jitter,
-          (tier.rgb[1] / 255) * jitter,
-          (tier.rgb[2] / 255) * jitter
-        );
+        foliageInst.setMatrixAt(fIdx, finalMat);
+
+        const baseL = c < 3 ? (0.28 + rng() * 0.03) : (c < 5 ? (0.43 + rng() * 0.04) : (0.56 + rng() * 0.04));
+        const baseC = c < 3 ? 0.11 : (c < 5 ? 0.15 : 0.17);
+        const baseH = (c < 3 ? 148 : (c < 5 ? 138 : 124)) + treeHueDelta;
+        const cRgb = TEX.oklchRgb(baseL, baseC, baseH);
+        tmpColor.setRGB(cRgb[0] / 255, cRgb[1] / 255, cRgb[2] / 255);
         foliageInst.setColorAt(fIdx, tmpColor);
       }
 
-      const aoR = Math.max(0.85, Math.min(1.48, 0.98 * avgW));
+      const avgW = (scX + scZ) * 0.5;
+      const aoR = Math.max(0.88, Math.min(1.52, 1.04 * avgW));
       const treeAo = createContactAODisc(aoMat, aoR, aoR, 0);
-      treeAo.position.set(tx, ty + 0.06, tz);
+      treeAo.position.set(tx, ty + 0.055, tz);
       world.add(treeAo);
     });
     trunkInstA.instanceColor.needsUpdate = true;
     trunkInstB.instanceColor.needsUpdate = true;
+    trunkInstC.instanceColor.needsUpdate = true;
     foliageInst.instanceColor.needsUpdate = true;
-    world.add(trunkInstA, trunkInstB, foliageInst);
+    world.add(trunkInstA, trunkInstB, trunkInstC, foliageInst);
 
-    // ---- B2. Midground Transition: Split-Rail Log Fences & Low Woodland Shrubs (z = -2.8..-5.8m) ----
+    // ---- B2. Midground Split-Rail Log Fences & 20 Asymmetric Multi-Layer Leafy Shrub Clusters ----
     const fenceGroup = new THREE.Group();
     [
       { x0: -4.6, z0: -3.2, x1: -1.7, z1: -3.85 },
@@ -2285,21 +2937,21 @@
         const px = seg.x0 + (seg.x1 - seg.x0) * u;
         const pz = seg.z0 + (seg.z1 - seg.z0) * u;
         const post = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.062, 0.078, 0.82, 12),
+          new THREE.CylinderGeometry(0.062, 0.078, 0.82, 14),
           mats.get('mat_wood_tree_bark')
         );
         post.position.set(px, 0.39, pz);
         post.rotation.z = (pIdx % 2 === 0 ? 0.03 : -0.03);
         fenceGroup.add(post);
 
-        const pAo = createContactAODisc(aoMat, 0.22, 0.22, 0.005);
+        const pAo = createContactAODisc(aoMat, 0.24, 0.24, 0.005);
         pAo.position.set(px, 0.005, pz);
         fenceGroup.add(pAo);
       });
 
       [0.32, 0.62].forEach(function (ry, rIdx) {
         const rail = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.042, 0.048, span + 0.16, 10),
+          new THREE.CylinderGeometry(0.042, 0.048, span + 0.16, 12),
           mats.get('mat_wood_dark_timber')
         );
         rail.rotation.z = Math.PI * 0.5;
@@ -2312,32 +2964,104 @@
     enableShadows(fenceGroup, true, true);
     world.add(fenceGroup);
 
-    // 14 Midground Bush Shrubs along fence & tree line
-    const shrubInst = new THREE.InstancedMesh(foliageClusterGeo, mats.get('mat_foliage_green'), 14);
-    shrubInst.castShadow = true;
-    shrubInst.receiveShadow = true;
-    const shrubCoords = [
-      [-4.9, -2.9], [-3.6, -3.6], [-2.1, -4.1], [2.2, -4.1], [3.5, -3.6], [4.9, -2.8],
-      [-5.6, -1.5], [5.5, -1.4], [-3.1, -5.6], [2.9, -5.7], [-6.2, -3.2], [6.1, -3.1],
-      [-1.4, -6.2], [1.9, -6.4]
+    // 20 Asymmetric Woodland Shrubs (Variant A x 10 + Variant B x 10) clustered around fence posts, stone rim & path!
+    const shrubGeoA = createLayeredWoodlandShrubGeometry(1);
+    const shrubGeoB = createLayeredWoodlandShrubGeometry(2);
+    const shrubMat = mats.get('mat_foliage_shrub');
+    const shrubInstA = new THREE.InstancedMesh(shrubGeoA, shrubMat, 10);
+    const shrubInstB = new THREE.InstancedMesh(shrubGeoB, shrubMat, 10);
+    shrubInstA.castShadow = shrubInstB.castShadow = true;
+    shrubInstA.receiveShadow = shrubInstB.receiveShadow = true;
+
+    // Asymmetric natural groupings (big mother shrub + nestled smaller companion, varying heights & 3 foliage tint families)
+    const shrubSpecs = [
+      // Left fence & courtyard rim clusters
+      { x: -4.85, z: -2.95, s: 0.58, tone: 0, accent: 'berry' },
+      { x: -4.32, z: -2.72, s: 0.34, tone: 1, accent: null },
+      { x: -3.28, z: -3.62, s: 0.50, tone: 1, accent: 'flower' },
+      { x: -2.02, z: -4.02, s: 0.44, tone: 0, accent: null },
+      { x: -1.58, z: -3.76, s: 0.29, tone: 2, accent: 'berry' },
+      { x: -5.58, z: -1.35, s: 0.54, tone: 2, accent: null },
+      { x: -5.18, z: -1.82, s: 0.33, tone: 0, accent: null },
+      // Right fence & courtyard rim clusters (deliberately asymmetric to left!)
+      { x: 1.96, z: -3.98, s: 0.52, tone: 1, accent: 'berry' },
+      { x: 2.48, z: -4.22, s: 0.32, tone: 0, accent: null },
+      { x: 3.45, z: -3.44, s: 0.46, tone: 0, accent: 'flower' },
+      { x: 4.62, z: -3.02, s: 0.60, tone: 2, accent: null },
+      { x: 5.12, z: -2.56, s: 0.36, tone: 1, accent: 'berry' },
+      { x: 5.48, z: -1.18, s: 0.48, tone: 0, accent: null },
+      // Deeper woodland edge & forest path flanking clusters
+      { x: -3.35, z: -5.45, s: 0.56, tone: 2, accent: null },
+      { x: -2.75, z: -5.75, s: 0.36, tone: 1, accent: null },
+      { x: -1.35, z: -6.18, s: 0.45, tone: 0, accent: 'flower' },
+      { x: 1.88, z: -6.38, s: 0.52, tone: 1, accent: null },
+      { x: 2.95, z: -5.55, s: 0.40, tone: 2, accent: null },
+      { x: -6.18, z: -3.28, s: 0.62, tone: 1, accent: null },
+      { x: 6.12, z: -3.05, s: 0.55, tone: 2, accent: null }
     ];
-    shrubCoords.forEach(function (sc, idx) {
-      const sy = Math.max(-0.02, terrainHeightAt(sc[0], sc[1]));
-      const s = 0.34 + (idx % 3) * 0.10;
-      dummy.position.set(sc[0], sy + s * 0.52, sc[1]);
-      dummy.rotation.set(0, idx * 1.3, 0);
-      dummy.scale.set(s * 1.25, s * 0.85, s * 1.15);
+
+    const shrubToneFamilies = [
+      TEX.oklchRgb(0.88, 0.06, 120), // sunlit young yellow-green
+      TEX.oklchRgb(0.82, 0.04, 138), // classic rich woodland green
+      TEX.oklchRgb(0.72, 0.05, 156)  // cool shaded blue-green
+    ];
+
+    const shrubAccentGroup = new THREE.Group();
+    const berrySphereGeo = new THREE.SphereGeometry(0.028, 10, 8);
+    let sIdxA = 0;
+    let sIdxB = 0;
+
+    shrubSpecs.forEach(function (sp, idx) {
+      const sy = Math.max(-0.02, terrainHeightAt(sp.x, sp.z));
+      const s = sp.s;
+      dummy.position.set(sp.x, sy - 0.01, sp.z);
+      dummy.rotation.set((rng() - 0.5) * 0.06, idx * 1.45 + rng() * 0.5, (rng() - 0.5) * 0.06);
+      dummy.scale.set(s * (1.06 + (idx % 3) * 0.08), s * (0.92 + (idx % 2) * 0.12), s * (1.04 + ((idx + 1) % 3) * 0.07));
       dummy.updateMatrix();
-      shrubInst.setMatrixAt(idx, dummy.matrix);
 
-      const shrubRgb = TEX.oklchRgb(0.34 + (idx % 3) * 0.04, 0.13, 138 + (idx % 2) * 5);
-      tmpColor.setRGB(shrubRgb[0] / 255, shrubRgb[1] / 255, shrubRgb[2] / 255);
-      shrubInst.setColorAt(idx, tmpColor);
+      const tf = shrubToneFamilies[sp.tone % 3];
+      const jit = 0.95 + rng() * 0.10;
+      tmpColor.setRGB((tf[0] / 255) * jit, (tf[1] / 255) * jit, (tf[2] / 255) * jit);
+
+      if (idx % 2 === 0) {
+        shrubInstA.setMatrixAt(sIdxA, dummy.matrix);
+        shrubInstA.setColorAt(sIdxA, tmpColor);
+        sIdxA++;
+      } else {
+        shrubInstB.setMatrixAt(sIdxB, dummy.matrix);
+        shrubInstB.setColorAt(sIdxB, tmpColor);
+        sIdxB++;
+      }
+
+      // Grounding Contact AO disc under every single woodland shrub!
+      const sAo = createContactAODisc(aoMat, s * 1.15, s * 1.05, 0);
+      sAo.position.set(sp.x, Math.max(0.005, sy + 0.012), sp.z);
+      world.add(sAo);
+
+      // Tiny woodland red berries or wild blossoms on selected prominent shrubs
+      if (sp.accent) {
+        const bMat = sp.accent === 'berry'
+          ? mats.get('mat_food_tomato')
+          : mats.get(idx % 2 === 0 ? 'mat_flower_yellow' : 'mat_flower_pink');
+        for (let b = 0; b < 4; b++) {
+          const ba = b * 1.55 + idx;
+          const berry = new THREE.Mesh(berrySphereGeo, bMat);
+          berry.position.set(
+            sp.x + Math.cos(ba) * s * 0.36,
+            sy + s * (0.58 + (b % 2) * 0.14),
+            sp.z + Math.sin(ba) * s * 0.36
+          );
+          berry.scale.setScalar(0.85 + (b % 2) * 0.25);
+          shrubAccentGroup.add(berry);
+        }
+      }
     });
-    shrubInst.instanceColor.needsUpdate = true;
-    world.add(shrubInst);
+    shrubInstA.instanceColor.needsUpdate = true;
+    shrubInstB.instanceColor.needsUpdate = true;
+    enableShadows(shrubAccentGroup, true, false);
+    world.add(shrubInstA, shrubInstB, shrubAccentGroup);
 
-    // ---- B3. Meaningful Ground Details: 48 Grass Tufts + 16 Stemmed Wildflowers + 30 Fallen Leaves ----
+    // ---- B3. Ground Details: 48 Grass Tufts + 16 Stemmed Wildflowers + 30 Fallen Leaves ----
     const grassGeo = createGrassTuftGeometry();
     const grassClumpInst = new THREE.InstancedMesh(grassGeo, mats.get('mat_foliage_green'), 48);
     grassClumpInst.castShadow = true;
@@ -2357,13 +3081,11 @@
     for (let g = 0; g < 48; g++) {
       let gx, gz;
       if (g < 22) {
-        // Clustered around courtyard rim, fence posts & barrel base
         const ang = Math.PI * 0.72 + (g / 21) * Math.PI * 1.56;
         const rad = 5.15 + (rng() - 0.3) * 0.85;
         gx = Math.cos(ang) * rad;
         gz = Math.sin(ang) * rad;
       } else {
-        // Around tree roots & path edges
         const treeRef = treePlacements[(g - 22) % treePlacements.length];
         const a = rng() * Math.PI * 2;
         gx = treeRef.x + Math.cos(a) * (0.45 + rng() * 0.75);
@@ -2381,7 +3103,6 @@
       tmpColor.setRGB(gRgb[0] / 255, gRgb[1] / 255, gRgb[2] / 255);
       grassClumpInst.setColorAt(g, tmpColor);
 
-      // Every 3rd grass clump sprouts a stemmed 5-petal wildflower right out of the tuft!
       if (g % 3 === 0 && Math.floor(g / 3) < 16) {
         const fIdx = Math.floor(g / 3);
         dummy.position.set(gx, gy, gz);
@@ -2398,13 +3119,13 @@
     meadowFlowerInst.instanceColor.needsUpdate = true;
     world.add(grassClumpInst, meadowFlowerInst);
 
-    // 30 Curled Fallen Leaves scattered near courtyard outer stones & tree path
+    // 30 Curled Fallen Leaves
     const leafGeo = createFallenLeafGeometry();
     const fallenLeafInst = new THREE.InstancedMesh(leafGeo, mats.get('mat_foliage_green'), 30);
     const leafColors = [
-      TEX.oklchRgb(0.54, 0.14, 62),  // warm amber
-      TEX.oklchRgb(0.44, 0.13, 42),  // russet brown
-      TEX.oklchRgb(0.48, 0.11, 108)  // olive gold
+      TEX.oklchRgb(0.54, 0.14, 62),
+      TEX.oklchRgb(0.44, 0.13, 42),
+      TEX.oklchRgb(0.48, 0.11, 108)
     ];
     for (let l = 0; l < 30; l++) {
       const ang = Math.PI * 0.8 + rng() * Math.PI * 1.4;
@@ -2425,12 +3146,11 @@
     fallenLeafInst.instanceColor.needsUpdate = true;
     world.add(fallenLeafInst);
 
-    // ---- B4. Far-Background Layers: 2 Distant Hill Rings, Story Cottage/Windmill Silhouette & 5 3D Clouds ----
+    // ---- B4. Far-Background Layers: 2 Distant Hill Rings, Story Cottage/Windmill & 5 3D Clouds ----
     const nearHills = createDistantHillRingMesh(20.5, 3.6, 5.8, 1.3, mats.get('mat_distant_hills'));
     const farHills = createDistantHillRingMesh(31.5, 5.6, 8.8, 3.8, mats.get('mat_distant_hills'));
     world.add(nearHills, farHills);
 
-    // Distant Storybook Cottage & Windmill Tower Silhouette at end of forest path (z = -22.5m)
     const distantVillage = new THREE.Group();
     distantVillage.position.set(0.6, 1.85, -22.2);
     const cottageWalls = new THREE.Mesh(createBevelBox(1.8, 1.3, 1.4, 0.05, 0.02), mats.get('mat_stone_castle_pillar'));
@@ -2442,7 +3162,6 @@
     cottageWin.position.set(0, 0.68, 0.70);
     distantVillage.add(cottageWalls, cottageRoof, cottageWin);
 
-    // Distant Windmill / Spire silhouette beside cottage
     const millTower = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.62, 2.7, 16), mats.get('mat_stone_castle_pillar'));
     millTower.position.set(2.4, 1.35, -1.2);
     const millCap = new THREE.Mesh(new THREE.ConeGeometry(0.55, 0.85, 16), mats.get('mat_wood_dark_timber'));
@@ -2460,7 +3179,18 @@
     distantVillage.add(millTower, millCap, millSails);
     world.add(distantVillage);
 
-    // 5 Volumetric 3D Cloud Clusters floating in upper sky (y = 9.5..13.5m, z = -22..-30m)
+    // 5 Volumetric 3D Cloud Clusters
+    const cloudPuffGeo = new THREE.SphereGeometry(0.88, 18, 14);
+    const cpPos = cloudPuffGeo.attributes.position;
+    for (let i = 0; i < cpPos.count; i++) {
+      const cx = cpPos.getX(i);
+      const cy = cpPos.getY(i);
+      const cz = cpPos.getZ(i);
+      const cb = 1.0 + 0.10 * Math.sin(cx * 3.6 + 0.5) * Math.cos(cz * 3.4 - 0.3);
+      cpPos.setXYZ(i, cx * cb * 1.14, cy * cb * 0.82, cz * cb * 1.08);
+    }
+    cloudPuffGeo.computeVertexNormals();
+
     const cloudGroup = new THREE.Group();
     const cloudCoords = [
       [-10.2, 6.8, -21.5, 1.20],
@@ -2480,7 +3210,7 @@
         [-0.48, 0.34, -0.15, 0.78, 0.76],
         [0.54, 0.30, 0.16, 0.80, 0.75]
       ].forEach(function (pf) {
-        const puff = new THREE.Mesh(foliageClusterGeo, mats.get('mat_sky_cloud_puff'));
+        const puff = new THREE.Mesh(cloudPuffGeo, mats.get('mat_sky_cloud_puff'));
         puff.position.set(pf[0], pf[1], pf[2]);
         puff.scale.set(pf[3], pf[4], pf[3] * 0.75);
         puff.castShadow = false;
@@ -2491,8 +3221,8 @@
     });
     world.add(cloudGroup);
 
-    // ---- B5. Foreground Edge Framing Props (Raycast-Safe Left & Right Corners) ----
-    // Left foreground (x = -3.25, z = 1.65): Plump burlap grain sack & woven herb basket
+    // ---- B5. Foreground Edge Framing Props (Zero Raw Cylinders/Spheres!) ----
+    // Left foreground (x = -3.25, z = 1.65): Plump tied burlap grain sack & hollow woven herb basket with pointed herb bunches
     const fgLeft = new THREE.Group();
     fgLeft.position.set(-3.25, 0, 1.65);
     const sackPts = [
@@ -2504,7 +3234,7 @@
       new THREE.Vector2(0.17, 0.62),
       new THREE.Vector2(0.01, 0.58)
     ];
-    const sack = new THREE.Mesh(new THREE.LatheGeometry(sackPts, 22), mats.get('mat_fabric_burlap_liner'));
+    const sack = new THREE.Mesh(new THREE.LatheGeometry(sackPts, 24), mats.get('mat_fabric_burlap_liner'));
     sack.scale.set(1.08, 1.0, 0.88);
     sack.rotation.z = 0.08;
     fgLeft.add(sack);
@@ -2514,21 +3244,45 @@
     sackTie.position.set(-0.04, 0.51, 0);
     fgLeft.add(sackTie);
 
-    const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.16, 0.24, 20), mats.get('mat_wood_crate_slat_b'));
-    basket.position.set(0.34, 0.12, 0.18);
-    fgLeft.add(basket);
-    for (let h = 0; h < 5; h++) {
-      const herb = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 12), mats.get('mat_foliage_green'));
-      herb.scale.set(0.85, 1.35, 0.75);
-      const ha = (h / 5) * Math.PI * 2;
-      herb.position.set(0.34 + Math.cos(ha) * 0.09, 0.26, 0.18 + Math.sin(ha) * 0.09);
-      fgLeft.add(herb);
+    // Hollow open woven basket (LatheGeometry with braided rim & dark recessed interior!)
+    const basketGrp = new THREE.Group();
+    basketGrp.position.set(0.36, 0, 0.18);
+    const basketPts = [
+      new THREE.Vector2(0.008, 0.00),
+      new THREE.Vector2(0.155, 0.00),
+      new THREE.Vector2(0.195, 0.10),
+      new THREE.Vector2(0.228, 0.23),
+      new THREE.Vector2(0.242, 0.252),
+      new THREE.Vector2(0.222, 0.262),
+      new THREE.Vector2(0.204, 0.235),
+      new THREE.Vector2(0.172, 0.08),
+      new THREE.Vector2(0.008, 0.075)
+    ];
+    const basketBody = new THREE.Mesh(new THREE.LatheGeometry(basketPts, 24), mats.get('mat_wood_crate_slat_b'));
+    const basketBraidedRim = new THREE.Mesh(new THREE.TorusGeometry(0.228, 0.018, 12, 24), mats.get('mat_wood_crate_slat_a'));
+    basketBraidedRim.rotation.x = Math.PI * 0.5;
+    basketBraidedRim.position.y = 0.252;
+    const basketDarkLiner = new THREE.Mesh(new THREE.CylinderGeometry(0.188, 0.170, 0.03, 20), mats.get('mat_fabric_burlap_liner'));
+    basketDarkLiner.position.y = 0.185;
+    basketGrp.add(basketBody, basketBraidedRim, basketDarkLiner);
+
+    // Pointed curved herb bunches overflowing the woven basket
+    const herbLeafGeo = createCurvedLeafBladeGeometry(0.17, 0.042, 0.035);
+    for (let h = 0; h < 11; h++) {
+      const ha = (h / 11) * Math.PI * 2 + 0.25;
+      const isInner = h >= 7;
+      const herbBlade = new THREE.Mesh(herbLeafGeo, mats.get('mat_foliage_green'));
+      herbBlade.position.set(Math.cos(ha) * (isInner ? 0.04 : 0.09), isInner ? 0.23 : 0.21, Math.sin(ha) * (isInner ? 0.04 : 0.09));
+      herbBlade.rotation.y = -ha;
+      herbBlade.rotation.z = isInner ? 0.85 : 0.42;
+      basketGrp.add(herbBlade);
     }
-    fgLeft.add(createContactAODisc(aoMat, 0.62, 0.52, 0.005));
+    fgLeft.add(basketGrp);
+    fgLeft.add(createContactAODisc(aoMat, 0.66, 0.54, 0.005));
     enableShadows(fgLeft, true, true);
     world.add(fgLeft);
 
-    // Right foreground (x = +3.25, z = 1.62): Small wooden crate step & stacked terracotta pots
+    // Right foreground (x = +3.25, z = 1.62): Wooden crate step & hollow rolled-rim terracotta pots (LatheGeometry!)
     const fgRight = new THREE.Group();
     fgRight.position.set(3.25, 0, 1.62);
     const miniBench = new THREE.Mesh(
@@ -2539,13 +3293,52 @@
     miniBench.rotation.y = -0.24;
     fgRight.add(miniBench);
 
-    const potBig = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.11, 0.26, 20), mats.get('mat_ceramic_terracotta_vase'));
-    potBig.position.set(-0.26, 0.13, 0.16);
-    const potTop = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.09, 0.22, 20), mats.get('mat_ceramic_terracotta_vase'));
-    potTop.position.set(0.06, 0.35, -0.04);
+    const benchAo = createContactAODisc(boxAo, 0.34, 0.26, 0.005);
+    benchAo.position.set(0.06, 0.005, -0.04);
+    benchAo.rotation.z = -0.24;
+    fgRight.add(benchAo);
+
+    function createHollowTerracottaPot(scaleVal, withSprout) {
+      const pGrp = new THREE.Group();
+      const potPts = [
+        new THREE.Vector2(0.006, 0.00),
+        new THREE.Vector2(0.112, 0.00),
+        new THREE.Vector2(0.152, 0.21),
+        new THREE.Vector2(0.168, 0.220),
+        new THREE.Vector2(0.168, 0.262),
+        new THREE.Vector2(0.146, 0.264),
+        new THREE.Vector2(0.136, 0.215),
+        new THREE.Vector2(0.102, 0.045),
+        new THREE.Vector2(0.006, 0.045)
+      ];
+      const potMesh = new THREE.Mesh(new THREE.LatheGeometry(potPts, 24), mats.get('mat_ceramic_terracotta_vase'));
+      const darkSoil = new THREE.Mesh(new THREE.CylinderGeometry(0.134, 0.126, 0.025, 20), mats.get('mat_wood_dark_timber'));
+      darkSoil.position.y = 0.205;
+      pGrp.add(potMesh, darkSoil);
+
+      if (withSprout) {
+        for (let lf = 0; lf < 4; lf++) {
+          const la = (lf / 4) * Math.PI * 2 + 0.4;
+          const sprout = new THREE.Mesh(herbLeafGeo, mats.get('mat_foliage_green'));
+          sprout.scale.setScalar(0.75);
+          sprout.position.set(Math.cos(la) * 0.02, 0.22, Math.sin(la) * 0.02);
+          sprout.rotation.y = -la;
+          sprout.rotation.z = 0.56;
+          pGrp.add(sprout);
+        }
+      }
+      pGrp.scale.setScalar(scaleVal);
+      return pGrp;
+    }
+
+    const potBig = createHollowTerracottaPot(1.02, true);
+    potBig.position.set(-0.26, 0, 0.16);
+    const potBigAo = createContactAODisc(aoMat, 0.20, 0.20, 0.005);
+    potBigAo.position.set(-0.26, 0.005, 0.16);
+    const potTop = createHollowTerracottaPot(0.82, false);
+    potTop.position.set(0.06, 0.24, -0.04);
     potTop.rotation.z = 0.06;
-    fgRight.add(potBig, potTop);
-    fgRight.add(createContactAODisc(aoMat, 0.58, 0.48, 0.005));
+    fgRight.add(potBig, potBigAo, potTop);
     enableShadows(fgRight, true, true);
     world.add(fgRight);
 
@@ -2558,23 +3351,24 @@
       'mat_wood_counter_plank_a'
     ];
 
-    // 4 Separate Thick Oak Top Planks (width 5.44m, thickness 0.09m, depth 0.365m, y-center 0.895m -> top y = 0.940m)
+    // 4 Separate Thick Oak Top Planks with Baked Back-to-Front Under-Awning Sky Occlusion Gradient!
     const plankZs = [0.390, 0.765, 1.140, 1.515];
+    const plankShadeLevels = [0.82, 0.87, 0.93, 1.00];
     plankZs.forEach(function (pz, pIdx) {
-      const topPlank = new THREE.Mesh(
-        createPlankBox(
-          5.44, 0.090, 0.365, 0.018, 0.010,
-          0.32, 1.45,
-          pIdx * 0.41 + 0.13, pIdx * 0.27,
-          'x', pIdx % 2 === 1
-        ),
-        mats.get(plankMatCycle[pIdx])
+      const plankGeo = createPlankBox(
+        5.44, 0.090, 0.365, 0.018, 0.010,
+        0.32, 1.45,
+        pIdx * 0.41 + 0.13, pIdx * 0.27,
+        'x', pIdx % 2 === 1
       );
+      const sh = plankShadeLevels[pIdx];
+      ensureVertexColors(plankGeo, sh * 0.99, sh, sh * 1.02);
+
+      const topPlank = new THREE.Mesh(plankGeo, mats.get(plankMatCycle[pIdx]));
       topPlank.position.set(0, 0.895, pz);
       counterGroup.add(topPlank);
     });
 
-    // Dark recessed shadow strip beneath top planks so physical 1cm plank seams read dark & crisp
     const underTopShadowCore = new THREE.Mesh(
       createBevelBox(5.26, 0.08, 1.42, 0.02, 0.008),
       mats.get('mat_wood_dark_timber')
@@ -2582,7 +3376,6 @@
     underTopShadowCore.position.set(0, 0.835, 0.952);
     counterGroup.add(underTopShadowCore);
 
-    // Wrought-iron corner brackets & rivets on workbench ends
     [-2.71, 2.71].forEach(function (bx) {
       [0.24, 1.66].forEach(function (bz) {
         const bracket = new THREE.Mesh(
@@ -2594,7 +3387,6 @@
       });
     });
 
-    // Recessed Dark Timber Toe-Kick (y = 0.00..0.11m, set 0.07m deeper inside)
     const toeKick = new THREE.Mesh(
       createPlankBox(5.06, 0.12, 1.22, 0.02, 0.008, 0.35, 1.2, 0.2, 0.1, 'x', false),
       mats.get('mat_wood_dark_timber')
@@ -2602,7 +3394,6 @@
     toeKick.position.set(0, 0.06, 0.95);
     counterGroup.add(toeKick);
 
-    // 4 Heavy Corner Timber Posts + Under-Counter Apron Shadow Rail (y = 0.81m)
     [-2.54, 2.54].forEach(function (cx) {
       [0.34, 1.56].forEach(function (cz) {
         const cPost = new THREE.Mesh(
@@ -2621,7 +3412,6 @@
     apronRail.position.set(0, 0.815, 0.95);
     counterGroup.add(apronRail);
 
-    // Back & Side Structural Backing Core (provides dark groove shadow behind tongue-and-groove slats)
     const carcassCore = new THREE.Mesh(
       createBevelBox(4.98, 0.70, 1.26, 0.02, 0.008),
       mats.get('mat_wood_dark_timber')
@@ -2629,44 +3419,50 @@
     carcassCore.position.set(0, 0.45, 0.95);
     counterGroup.add(carcassCore);
 
-    // 12 Individual Tongue-and-Groove Vertical Front Slats (width 0.402m, 1.2cm shadow groove, grainAxis='y')
+    // 12 Individual Tongue-and-Groove Vertical Front & Rear Slats (with top-apron & toe-kick vertical AO!)
     const frontSlatMats = ['mat_wood_counter_plank_a', 'mat_wood_counter_plank_b', 'mat_wood_counter_plank_c'];
     for (let s = 0; s < 12; s++) {
       const sx = -2.277 + s * 0.414;
-      const slatMat = mats.get(frontSlatMats[(s * 2 + (s % 2)) % 3]);
-      const vSlat = new THREE.Mesh(
-        createPlankBox(
-          0.402, 0.68, 0.045, 0.014, 0.007,
-          0.95, 1.55,
-          s * 0.31 + 0.07, s * 0.43,
-          'y', s % 2 === 1
-        ),
-        slatMat
+      const slatGeoF = createPlankBox(
+        0.402, 0.68, 0.045, 0.014, 0.007,
+        0.95, 1.55,
+        s * 0.31 + 0.07, s * 0.43,
+        'y', s % 2 === 1
       );
+      const sfPos = slatGeoF.attributes.position;
+      const sfCol = slatGeoF.attributes.color;
+      for (let vi = 0; vi < sfPos.count; vi++) {
+        const ly = sfPos.getY(vi); // -0.34..+0.34
+        const topShade = ly > 0.22 ? (1.0 - ((ly - 0.22) / 0.12) * 0.24) : 1.0;
+        const botShade = ly < -0.22 ? (1.0 - ((-0.22 - ly) / 0.12) * 0.22) : 1.0;
+        const vShade = topShade * botShade;
+        sfCol.setXYZ(vi, vShade, vShade, vShade);
+      }
+
+      const vSlat = new THREE.Mesh(slatGeoF, mats.get(frontSlatMats[(s * 2 + (s % 2)) % 3]));
       vSlat.position.set(sx, 0.45, 1.585);
       counterGroup.add(vSlat);
 
-      // Matching vertical slats on rear guest-facing facade too!
-      const rearSlat = new THREE.Mesh(
-        createPlankBox(
-          0.402, 0.68, 0.045, 0.014, 0.007,
-          0.95, 1.55,
-          s * 0.29 + 0.51, s * 0.37,
-          'y', s % 2 === 0
-        ),
-        mats.get(frontSlatMats[(s + 1) % 3])
+      const slatGeoR = createPlankBox(
+        0.402, 0.68, 0.045, 0.014, 0.007,
+        0.95, 1.55,
+        s * 0.29 + 0.51, s * 0.37,
+        'y', s % 2 === 0
       );
+      ensureVertexColors(slatGeoR, 0.80, 0.81, 0.83);
+      const rearSlat = new THREE.Mesh(slatGeoR, mats.get(frontSlatMats[(s + 1) % 3]));
       rearSlat.position.set(sx, 0.45, 0.315);
       counterGroup.add(rearSlat);
     }
 
-    const counterAO = createContactAODisc(aoMat, 2.92, 0.96, 0.005);
+    // Crisp Rounded-Rectangle SDF Contact AO right along the counter's straight base perimeter!
+    const counterAO = createContactAODisc(boxAo, 2.86, 0.84, 0.005);
     counterAO.position.set(0, 0.005, 0.95);
     counterGroup.add(counterAO);
     enableShadows(counterGroup, true, true);
     world.add(counterGroup);
 
-    // ---- C2. Six Open Slatted Market Crates with Dark Burlap Liners & 7-Item Bountiful Piles ----
+    // ---- C2. Six Open Slatted Market Crates in Direct Sunlight with Rect SDF Ground AO ----
     const ingredientIds = ['tomato', 'cheese', 'strawberry', 'chili', 'marshmallow', 'rainbow_shroom'];
     const crateEntries = [];
 
@@ -2676,16 +3472,14 @@
       const crateGroup = new THREE.Group();
       crateGroup.position.set(cx, 0, cz);
 
-      // Ground contact AO stays level on courtyard floor
-      crateGroup.add(createContactAODisc(aoMat, 0.48, 0.46, 0.005));
+      // Rectangular SDF Contact AO grounding all 4 corners and straight edges of the wooden crate!
+      crateGroup.add(createContactAODisc(boxAo, 0.47, 0.45, 0.005));
 
-      // Tilted crate body (0.12 rad forward tilt toward camera so open interior & burlap liner read richly!)
       const tiltBody = new THREE.Group();
       tiltBody.position.y = 0.02;
       tiltBody.rotation.x = 0.12;
       crateGroup.add(tiltBody);
 
-      // 4 Dark Timber Corner Posts (0.06 x 0.56 x 0.06m)
       [[-0.33, -0.30], [0.33, -0.30], [-0.33, 0.30], [0.33, 0.30]].forEach(function (cp, pIdx) {
         const post = new THREE.Mesh(
           createPlankBox(0.062, 0.56, 0.062, 0.012, 0.006, 1.2, 2.0, idx * 0.2 + pIdx * 0.3, 0.1, 'y', false),
@@ -2695,7 +3489,6 @@
         tiltBody.add(post);
       });
 
-      // Lower crate floor plank & deep dark interior recess
       const bottomFloor = new THREE.Mesh(
         createPlankBox(0.68, 0.04, 0.62, 0.01, 0.005, 1.1, 1.1, idx * 0.31, 0.2, 'x', false),
         mats.get('mat_wood_dark_timber')
@@ -2703,7 +3496,6 @@
       bottomFloor.position.y = 0.05;
       tiltBody.add(bottomFloor);
 
-      // Dark coarse burlap sack liner draped inside open crate (y = 0.33m floor + draped inner walls)
       const burlapFloor = new THREE.Mesh(
         createBevelBox(0.65, 0.28, 0.59, 0.03, 0.012),
         mats.get('mat_fabric_burlap_liner')
@@ -2711,10 +3503,8 @@
       burlapFloor.position.y = 0.21;
       tiltBody.add(burlapFloor);
 
-      // 2 Tiers of Horizontal Wooden Slats on Front, Back, Left, Right (0.045m air gap between tiers!)
       const slatYLevels = [0.16, 0.395];
       slatYLevels.forEach(function (sy, tierIdx) {
-        // Front & Back slats (grain along X)
         [-0.318, 0.318].forEach(function (sz, fbIdx) {
           const slatIdx = tierIdx * 4 + fbIdx;
           const useB = (idx + tierIdx + fbIdx) % 2 === 1;
@@ -2731,7 +3521,6 @@
           tiltBody.add(fbSlat);
         });
 
-        // Left & Right slats (grain along Z)
         [-0.352, 0.352].forEach(function (sx, lrIdx) {
           const slatIdx = tierIdx * 4 + 2 + lrIdx;
           const useB = (idx + tierIdx + lrIdx + 1) % 2 === 1;
@@ -2749,7 +3538,6 @@
         });
       });
 
-      // Supercharged Wacky Crate Open Golden Frame Rim (Chain A, y = 0.56m, hollow so items stay visible!)
       const superRim = new THREE.Group();
       superRim.position.y = 0.56;
       [[-0.32, 0, 0.78, 0.055], [0.32, 0, 0.78, 0.055]].forEach(function (b) {
@@ -2765,14 +3553,11 @@
       superRim.visible = false;
       tiltBody.add(superRim);
 
-      // Bountiful Mound of 7 Tactile 3D Ingredients (4 lower nestled on dark burlap + 3 upper crown items)
       const pileLayout = [
-        // Lower layer of 4 resting on dark burlap liner (y ≈ 0.44m)
         { x: -0.155, y: 0.445, z: -0.125, rx: 0.14, ry: 0.3, rz: -0.16, s: 0.96 },
         { x: 0.155, y: 0.445, z: -0.115, rx: -0.12, ry: 1.5, rz: 0.18, s: 0.96 },
         { x: -0.145, y: 0.445, z: 0.135, rx: 0.22, ry: 2.6, rz: 0.10, s: 0.95 },
         { x: 0.150, y: 0.445, z: 0.125, rx: -0.18, ry: 4.1, rz: -0.14, s: 0.95 },
-        // Upper crown layer of 3 heaped above crate rim (y ≈ 0.58..0.63m)
         { x: -0.095, y: 0.575, z: -0.015, rx: 0.10, ry: 0.9, rz: -0.12, s: 1.02 },
         { x: 0.105, y: 0.570, z: 0.020, rx: -0.08, ry: 2.2, rz: 0.15, s: 1.00 },
         { x: 0.005, y: 0.635, z: 0.055, rx: 0.16, ry: 3.5, rz: -0.06, s: 1.04 }
@@ -2786,7 +3571,6 @@
         tiltBody.add(item);
       });
 
-      // Guarantee every visible mesh in the open crate carries raycast userData!
       tiltBody.traverse(function (m) {
         if (m.isMesh && (!m.material || m.material.name !== 'mat_fx_contact_ao')) {
           m.userData = { interactType: 'INGREDIENT_CRATE', ingredientId: id };
@@ -2804,14 +3588,14 @@
       });
     });
 
-    // ---- C3. Grounded Kitchen Cleaning Sponge on Countertop (local bottom at y = 0.0 -> world y = 0.94m!) ----
+    // ---- C3. Grounded Kitchen Cleaning Sponge on Countertop (with Rect SDF Contact AO!) ----
     const spongeGroup = new THREE.Group();
     spongeGroup.position.set(2.22, 0.94, 1.24);
     const spongeScrub = new THREE.Mesh(createBevelBox(0.37, 0.036, 0.25, 0.035, 0.010), mats.get('mat_foliage_green'));
     spongeScrub.position.y = 0.020;
     const spongeBody = new THREE.Mesh(createBevelBox(0.38, 0.105, 0.26, 0.045, 0.018), mats.get('mat_sponge_foam'));
     spongeBody.position.y = 0.088;
-    const spongeAO = createContactAODisc(aoMat, 0.26, 0.19, 0.003);
+    const spongeAO = createContactAODisc(boxAo, 0.25, 0.18, 0.003);
     spongeBody.userData = { interactType: 'SPONGE' };
     spongeScrub.userData = { interactType: 'SPONGE' };
     spongeGroup.add(spongeScrub, spongeBody, spongeAO);
@@ -2819,8 +3603,8 @@
     world.add(spongeGroup);
 
     // Stage-Specific Architectural Sets
-    const stage1Group = buildStage1StallSet(mats, aoMat);
-    const stage2Group = buildStage2RestaurantSet(mats, aoMat);
+    const stage1Group = buildStage1StallSet(mats, aoMat, boxAo);
+    const stage2Group = buildStage2RestaurantSet(mats, aoMat, boxAo);
     const stage3Group = buildStage3RoyalSet(mats, aoMat);
     world.add(stage1Group, stage2Group, stage3Group);
 
@@ -2838,18 +3622,20 @@
     };
   }
 
-  // ---- E1. Stage 1: Timber-Framed Market Stall with Sagging Striped Canopy, Scalloped Valance & Lanterns ----
-  function buildStage1StallSet(mats, aoMat) {
+  // ---- E1. Stage 1: Timber-Framed Market Stall with Deep Overhanging Striped Canopy, Shaded Underside & 5 Rafters ----
+  function buildStage1StallSet(mats, aoMat, rectAoMat) {
     const g = new THREE.Group();
+    const boxAo = rectAoMat || aoMat;
     const darkWood = mats.get('mat_wood_dark_timber');
     const stripeFabric = mats.get('mat_fabric_awning_stripe');
+    const undersideFabric = mats.get('mat_fabric_awning_underside') || stripeFabric;
 
-    // 2 Front Timber Posts (x = ±2.55, z = 0.42) + 2 Rear Timber Posts (x = ±2.55, z = -1.08) + AO discs
+    // Front posts (±2.68, 0.52, h=2.62m) & Rear posts (±2.68, -1.16, h=2.92m)
     const postSpecs = [
-      { x: -2.55, z: 0.42, h: 2.94 },
-      { x: 2.55, z: 0.42, h: 2.94 },
-      { x: -2.55, z: -1.08, h: 3.22 },
-      { x: 2.55, z: -1.08, h: 3.22 }
+      { x: -2.68, z: 0.52, h: 2.62 },
+      { x: 2.68, z: 0.52, h: 2.62 },
+      { x: -2.68, z: -1.16, h: 2.92 },
+      { x: 2.68, z: -1.16, h: 2.92 }
     ];
     postSpecs.forEach(function (ps, idx) {
       const post = new THREE.Mesh(
@@ -2859,53 +3645,50 @@
       post.position.set(ps.x, ps.h * 0.5, ps.z);
       g.add(post);
 
-      // Stone plinth base + contact AO disc (r = 0.26m)
       const plinth = new THREE.Mesh(createBevelBox(0.24, 0.10, 0.24, 0.025, 0.01), mats.get('mat_stone_stepping_slab'));
       plinth.position.set(ps.x, 0.05, ps.z);
       g.add(plinth);
 
-      const pAo = createContactAODisc(aoMat, 0.28, 0.28, 0.005);
+      const pAo = createContactAODisc(boxAo, 0.24, 0.24, 0.005);
       pAo.position.set(ps.x, 0.005, ps.z);
       g.add(pAo);
     });
 
-    // Horizontal Cross-Beams, Side Tie-Rafters & Diagonal Knee Braces (方杖)
-    const frontHeader = new THREE.Mesh(createPlankBox(5.46, 0.14, 0.15, 0.02, 0.01, 0.35, 1.5, 0.1, 0.2, 'x', false), darkWood);
-    frontHeader.position.set(0, 2.86, 0.42);
-    const rearHeader = new THREE.Mesh(createPlankBox(5.46, 0.14, 0.15, 0.02, 0.01, 0.35, 1.5, 0.4, 0.5, 'x', true), darkWood);
-    rearHeader.position.set(0, 3.14, -1.08);
+    // Horizontal Cross-Beams, Side Sloped Tie-Rafters & Diagonal Knee Braces
+    const frontHeader = new THREE.Mesh(createPlankBox(5.74, 0.14, 0.15, 0.02, 0.01, 0.35, 1.5, 0.1, 0.2, 'x', false), darkWood);
+    frontHeader.position.set(0, 2.55, 0.52);
+    const rearHeader = new THREE.Mesh(createPlankBox(5.74, 0.14, 0.15, 0.02, 0.01, 0.35, 1.5, 0.4, 0.5, 'x', true), darkWood);
+    rearHeader.position.set(0, 2.86, -1.16);
     g.add(frontHeader, rearHeader);
 
-    [-2.55, 2.55].forEach(function (sx, sIdx) {
-      // Side sloped rafter beam connecting rear post to front post
-      const tieBeam = new THREE.Mesh(createPlankBox(0.14, 0.13, 2.45, 0.02, 0.01, 0.55, 1.5, sIdx * 0.3, 0.2, 'z', false), darkWood);
-      tieBeam.position.set(sx, 3.04, 0.20);
-      tieBeam.rotation.x = 0.18;
+    [-2.68, 2.68].forEach(function (sx, sIdx) {
+      const tieBeam = new THREE.Mesh(createPlankBox(0.14, 0.13, 2.88, 0.02, 0.01, 0.55, 1.5, sIdx * 0.3, 0.2, 'z', false), darkWood);
+      tieBeam.position.set(sx, 2.75, 0.08);
+      tieBeam.rotation.x = 0.19;
       g.add(tieBeam);
 
-      // Diagonal knee braces on front & rear posts
       const braceIn = new THREE.Mesh(createPlankBox(0.68, 0.10, 0.10, 0.015, 0.008, 1.1, 1.6, sIdx * 0.4, 0.1, 'x', false), darkWood);
       const dir = sx < 0 ? 1 : -1;
-      braceIn.position.set(sx + dir * 0.26, 2.60, 0.42);
+      braceIn.position.set(sx + dir * 0.26, 2.30, 0.52);
       braceIn.rotation.z = dir * 0.78;
       g.add(braceIn);
 
       const braceDepth = new THREE.Mesh(createPlankBox(0.10, 0.10, 0.68, 0.015, 0.008, 1.1, 1.6, sIdx * 0.2, 0.3, 'z', false), darkWood);
-      braceDepth.position.set(sx, 2.62, 0.16);
+      braceDepth.position.set(sx, 2.32, 0.25);
       braceDepth.rotation.x = -0.72;
       g.add(braceDepth);
     });
 
-    // Sagging Striped Fabric Canopy Roof + Wavy Scalloped Frill Valances (Front 10 scallops, Sides 4 scallops)
+    // Expanded Sagging Striped Canopy (6.26m x 3.12m at y=2.82, z=0.12, rotX=0.19 -> casts scalloped awning shadow across counter!)
     const canopyGroup = new THREE.Group();
-    canopyGroup.position.set(0, 3.12, 0.20);
-    canopyGroup.rotation.x = 0.18;
+    canopyGroup.position.set(0, 2.82, 0.12);
+    canopyGroup.rotation.x = 0.19;
     g.add(canopyGroup);
 
-    const canopyW = 5.85;
-    const canopyD = 2.65;
-    const segX = 32;
-    const segZ = 14;
+    const canopyW = 6.26;
+    const canopyD = 3.12;
+    const segX = 36;
+    const segZ = 16;
     const roofGeo = new THREE.BoxGeometry(canopyW, 0.055, canopyD, segX, 1, segZ);
     const rPos = roofGeo.attributes.position;
     const rUvs = roofGeo.attributes.uv;
@@ -2914,28 +3697,39 @@
       const x = rPos.getX(i);
       const y = rPos.getY(i);
       const z = rPos.getZ(i);
-      // Gravity sag catenary between rafters (-2.55, 0.0, +2.55) and front/back slope catenary
-      const bayU = Math.abs(x) / 2.55;
-      const baySag = bayU <= 1.0 ? Math.sin(bayU * Math.PI) * 0.085 : 0;
-      const depthU = (z / (canopyD * 0.5)); // -1..+1
-      const depthSag = (1.0 - depthU * depthU) * 0.055;
+      // Gravity sag between the 5 rafters (-2.10, -1.05, 0, +1.05, +2.10) + longitudinal depth sag
+      const baySag = Math.abs(x) <= 2.68 ? Math.abs(Math.sin((x / 1.05) * Math.PI)) * 0.048 : 0;
+      const depthU = z / (canopyD * 0.5);
+      const depthSag = (1.0 - depthU * depthU) * 0.058;
       rPos.setY(i, y - baySag - depthSag);
 
-      // Crisp longitudinal awning stripes running back-to-front
       rUvs.setXY(i, (x / canopyW + 0.5) * 3.0, (z / canopyD + 0.5) * 1.5);
     }
     roofGeo.computeVertexNormals();
-    const canopyMesh = new THREE.Mesh(roofGeo, stripeFabric);
+
+    // 6-face material array: top (+Y, index 2) gets sunlit stripe, bottom (-Y, index 3) gets shaded underside!
+    const roofMaterials = [
+      stripeFabric,
+      stripeFabric,
+      stripeFabric,
+      undersideFabric,
+      stripeFabric,
+      stripeFabric
+    ];
+    const canopyMesh = new THREE.Mesh(roofGeo, roofMaterials);
     canopyGroup.add(canopyMesh);
 
-    // Center & intermediate wooden rafters underneath fabric
-    [-1.28, 0, 1.28].forEach(function (rx) {
-      const rafter = new THREE.Mesh(createPlankBox(0.09, 0.09, canopyD - 0.12, 0.015, 0.006, 0.5, 1.6, rx, 0.2, 'z', false), darkWood);
-      rafter.position.set(rx, -0.08, 0);
+    // 5 Wooden Rafters underneath canopy fabric enhancing eave underside structural depth
+    [-2.10, -1.05, 0, 1.05, 2.10].forEach(function (rx) {
+      const rafter = new THREE.Mesh(
+        createPlankBox(0.09, 0.09, canopyD - 0.12, 0.015, 0.006, 0.5, 1.6, rx, 0.2, 'z', false),
+        darkWood
+      );
+      rafter.position.set(rx, -0.075, 0);
       canopyGroup.add(rafter);
     });
 
-    // Helper to build a wavy 3D scalloped fabric valance skirt
+    // Wavy 3D Scalloped Fabric Valance Skirts (height 0.28m!)
     function createScallopValanceMesh(totalLen, scallopCount, skirtH, uvRepeat) {
       const shape = new THREE.Shape();
       const half = totalLen * 0.5;
@@ -2945,7 +3739,6 @@
       shape.lineTo(half, -skirtH * 0.42);
 
       for (let i = scallopCount - 1; i >= 0; i--) {
-        const xRight = -half + (i + 1) * stepW;
         const xMid = -half + (i + 0.5) * stepW;
         const xLeft = -half + i * stepW;
         shape.quadraticCurveTo(xMid, -skirtH * 1.28, xLeft, -skirtH * 0.42);
@@ -2965,8 +3758,7 @@
       for (let i = 0; i < vp.count; i++) {
         const vx = vp.getX(i);
         const vy = vp.getY(i);
-        // Gentle fabric pleat wave in Z
-        vp.setZ(i, vp.getZ(i) + Math.sin(((vx + half) / stepW) * Math.PI) * 0.018 * (-vy / skirtH));
+        vp.setZ(i, vp.getZ(i) + Math.sin(((vx + half) / stepW) * Math.PI) * 0.020 * (-vy / skirtH));
         vu[i * 2] = ((vx + half) / totalLen) * uvRepeat;
         vu[i * 2 + 1] = (vy + skirtH) / skirtH;
       }
@@ -2975,24 +3767,24 @@
       return new THREE.Mesh(vGeo, stripeFabric);
     }
 
-    const frontValance = createScallopValanceMesh(canopyW, 10, 0.24, 3.0);
+    const frontValance = createScallopValanceMesh(canopyW, 10, 0.28, 3.0);
     frontValance.position.set(0, -0.01, canopyD * 0.5 - 0.02);
-    frontValance.rotation.x = -0.18; // hangs vertically with gravity!
+    frontValance.rotation.x = -0.19; // hangs plumb with gravity!
     canopyGroup.add(frontValance);
 
     [-1, 1].forEach(function (dir) {
-      const sideValance = createScallopValanceMesh(canopyD, 4, 0.22, 1.4);
+      const sideValance = createScallopValanceMesh(canopyD, 5, 0.28, 1.5);
       sideValance.position.set(dir * (canopyW * 0.5 - 0.02), -0.01, 0);
       sideValance.rotation.y = dir * Math.PI * 0.5;
       canopyGroup.add(sideValance);
     });
 
-    // Two Warm Glowing Hanging Glass Lanterns under Stall Eaves
-    [-2.18, 2.18].forEach(function (lx) {
+    // Two Hanging Glass Lanterns under Stall Eaves
+    [-2.28, 2.28].forEach(function (lx) {
       const lantern = new THREE.Group();
-      lantern.position.set(lx, 2.52, 0.42);
-      const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.26, 8), mats.get('mat_metal_wrought_iron'));
-      chain.position.y = 0.22;
+      lantern.position.set(lx, 2.24, 0.52);
+      const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.24, 8), mats.get('mat_metal_wrought_iron'));
+      chain.position.y = 0.21;
       const cap = new THREE.Mesh(new THREE.ConeGeometry(0.115, 0.09, 12), mats.get('mat_metal_wrought_iron'));
       cap.position.y = 0.09;
       const glassBody = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.070, 0.16, 12), mats.get('mat_glass_jar'));
@@ -3003,9 +3795,9 @@
       g.add(lantern);
     });
 
-    // Cozy Oak Barrel beside stall WITH 3 Wrought-Iron Hoops (y = 0.12, 0.38, 0.64m)
+    // Cozy Oak Barrel beside stall WITH 3 Wrought-Iron Hoops & Vertex Color Grounding
     const barrelGroup = new THREE.Group();
-    barrelGroup.position.set(-3.25, 0, -0.35);
+    barrelGroup.position.set(-3.32, 0, -0.35);
     const barrelPts = [
       new THREE.Vector2(0.006, 0),
       new THREE.Vector2(0.32, 0),
@@ -3013,7 +3805,16 @@
       new THREE.Vector2(0.32, 0.76),
       new THREE.Vector2(0.006, 0.76)
     ];
-    const barrel = new THREE.Mesh(new THREE.LatheGeometry(barrelPts, 28), mats.get('mat_wood_counter_plank_b'));
+    const barrelGeo = new THREE.LatheGeometry(barrelPts, 28);
+    ensureVertexColors(barrelGeo, 1.0, 1.0, 1.0);
+    const bPos = barrelGeo.attributes.position;
+    const bCol = barrelGeo.attributes.color;
+    for (let i = 0; i < bPos.count; i++) {
+      const by = bPos.getY(i);
+      const bShade = by < 0.22 ? (0.74 + (by / 0.22) * 0.26) : 1.0;
+      bCol.setXYZ(i, bShade, bShade, bShade);
+    }
+    const barrel = new THREE.Mesh(barrelGeo, mats.get('mat_wood_counter_plank_b'));
     barrelGroup.add(barrel);
 
     [
@@ -3040,13 +3841,13 @@
     return g;
   }
 
-  // ---- E4-A. Stage 2: Half-Timbered Terracotta Brick Bistro with Arched Glowing Windows, Tile Eave & Filled Spice Jars ----
-  function buildStage2RestaurantSet(mats, aoMat) {
+  // ---- E4-A. Stage 2: Half-Timbered Terracotta Brick Bistro with True Arched Windows & Deep Overhanging Tile Eave ----
+  function buildStage2RestaurantSet(mats, aoMat, rectAoMat) {
     const g = new THREE.Group();
+    const boxAo = rectAoMat || aoMat;
     const brickMat = mats.get('mat_brick_terracotta');
     const darkWood = mats.get('mat_wood_dark_timber');
 
-    // Connected Half-Timbered Rear & Side Brick Architecture
     [-3.75, 3.75].forEach(function (wx) {
       const wall = new THREE.Mesh(createBevelBox(1.48, 3.45, 0.46, 0.05, 0.02), brickMat);
       wall.position.set(wx, 1.72, -2.45);
@@ -3062,21 +3863,23 @@
         g.add(shelf);
       });
 
-      const wAo = createContactAODisc(aoMat, 0.88, 0.42, 0.005);
+      const wAo = createContactAODisc(boxAo, 0.88, 0.38, 0.005);
       wAo.position.set(wx, 0.005, -2.45);
       g.add(wAo);
     });
 
-    // Full Rear Half-Timbered Wall with Two Warm Glowing Arched Bistro Windows
     const backWallLower = new THREE.Mesh(createBevelBox(6.30, 1.35, 0.42, 0.05, 0.02), brickMat);
     backWallLower.position.set(0, 0.675, -2.68);
     g.add(backWallLower);
+
+    const backWallAo = createContactAODisc(boxAo, 3.25, 0.36, 0.005);
+    backWallAo.position.set(0, 0.005, -2.65);
+    g.add(backWallAo);
 
     const backWallUpper = new THREE.Mesh(createBevelBox(6.30, 2.05, 0.38, 0.05, 0.02), mats.get('mat_stone_castle_pillar'));
     backWallUpper.position.set(0, 2.35, -2.70);
     g.add(backWallUpper);
 
-    // Timber framing beams across upper plaster wall
     [-2.8, 0, 2.8].forEach(function (tx) {
       const vTimber = new THREE.Mesh(createPlankBox(0.15, 2.10, 0.42, 0.02, 0.01, 0.6, 1.6, tx, 0.1, 'y', false), darkWood);
       vTimber.position.set(tx, 2.35, -2.70);
@@ -3088,45 +3891,59 @@
       g.add(hTimber);
     });
 
-    // Two Arched Windows leaking warm interior golden light + timber muntin bars
+    // Two True Arched Bistro Windows (with frameArch + semicircular glowing arch glass pane properly added!)
     [-1.42, 1.42].forEach(function (winX) {
       const winGroup = new THREE.Group();
-      winGroup.position.set(winX, 2.22, -2.49);
+      winGroup.position.set(winX, 2.08, -2.49);
 
-      const frameRect = new THREE.Mesh(createPlankBox(0.96, 1.12, 0.10, 0.03, 0.012, 0.9, 1.4, winX, 0.1, 'y', false), darkWood);
-      const frameArch = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.10, 22, 1, false, 0, Math.PI), darkWood);
-      frameArch.rotation.z = Math.PI * 0.5;
-      frameArch.rotation.y = Math.PI * 0.5;
-      frameArch.position.y = 0.56;
-      winGroup.add(frameRect);
+      const frameRect = new THREE.Mesh(createPlankBox(0.96, 1.00, 0.10, 0.03, 0.012, 0.9, 1.4, winX, 0.1, 'y', false), darkWood);
+      const frameArch = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.058, 12, 24, Math.PI), darkWood);
+      frameArch.position.set(0, 0.48, 0);
+      winGroup.add(frameRect, frameArch);
 
-      const paneGlow = new THREE.Mesh(createBevelBox(0.80, 1.02, 0.12, 0.04, 0.01), mats.get('mat_vfx_star_flame'));
-      winGroup.add(paneGlow);
+      const paneGlow = new THREE.Mesh(createBevelBox(0.82, 0.92, 0.12, 0.03, 0.008), mats.get('mat_vfx_star_flame'));
+      const archGlassGeo = new THREE.CylinderGeometry(0.41, 0.41, 0.12, 24, 1, false, 0, Math.PI);
+      archGlassGeo.rotateZ(Math.PI * 0.5);
+      archGlassGeo.rotateY(Math.PI * 0.5);
+      const archPaneGlow = new THREE.Mesh(archGlassGeo, mats.get('mat_vfx_star_flame'));
+      archPaneGlow.position.set(0, 0.46, 0);
+      winGroup.add(paneGlow, archPaneGlow);
 
-      const mullionV = new THREE.Mesh(createBevelBox(0.05, 1.04, 0.14, 0.01, 0.004), darkWood);
-      const mullionH = new THREE.Mesh(createBevelBox(0.82, 0.05, 0.14, 0.01, 0.004), darkWood);
-      winGroup.add(mullionV, mullionH);
+      const mullionV = new THREE.Mesh(createBevelBox(0.05, 1.34, 0.14, 0.01, 0.004), darkWood);
+      mullionV.position.y = 0.20;
+      const mullionH = new THREE.Mesh(createBevelBox(0.86, 0.05, 0.14, 0.01, 0.004), darkWood);
+      const mullionArchBar = new THREE.Mesh(createBevelBox(0.84, 0.045, 0.14, 0.01, 0.004), darkWood);
+      mullionArchBar.position.y = 0.46;
+      winGroup.add(mullionV, mullionH, mullionArchBar);
       g.add(winGroup);
     });
 
-    // Terracotta Tile Overhanging Roof Eave (y = 3.25m, z = -2.75..+0.05m -> casts real shadow onto counter & stools!)
+    // Extended Terracotta Tile Overhanging Roof Eave (y = 2.96, z = -0.45, depth = 3.55m -> casts crisp eave shadow onto counter!)
     const eaveGroup = new THREE.Group();
-    eaveGroup.position.set(0, 3.22, -1.25);
-    eaveGroup.rotation.x = 0.22;
-    const eaveSlab = new THREE.Mesh(createBevelBox(8.6, 0.12, 2.85, 0.04, 0.018), brickMat);
-    eaveGroup.add(eaveSlab);
+    eaveGroup.position.set(0, 2.96, -0.45);
+    eaveGroup.rotation.x = 0.20;
+    const eaveSlab = new THREE.Mesh(createBevelBox(8.6, 0.12, 3.55, 0.04, 0.018), brickMat);
+    const eaveUnderBoard = new THREE.Mesh(createPlankBox(8.46, 0.06, 3.48, 0.02, 0.008, 0.3, 1.2, 0.1, 0.2, 'x', false), darkWood);
+    eaveUnderBoard.position.y = -0.05;
+    eaveGroup.add(eaveSlab, eaveUnderBoard);
 
-    // Scalloped terracotta barrel-tile ribs along roof overhang
+    // Timber eave rafters underneath Stage 2 overhang
+    [-3.2, -1.6, 0, 1.6, 3.2].forEach(function (rx) {
+      const eRafter = new THREE.Mesh(createPlankBox(0.11, 0.11, 3.48, 0.015, 0.006, 0.5, 1.5, rx, 0.2, 'z', false), darkWood);
+      eRafter.position.set(rx, -0.10, 0);
+      eaveGroup.add(eRafter);
+    });
+
     for (let r = 0; r < 15; r++) {
       const rx = -4.06 + r * 0.58;
-      const tileRib = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 2.88, 12), brickMat);
+      const tileRib = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 3.58, 12), brickMat);
       tileRib.rotation.x = Math.PI * 0.5;
       tileRib.position.set(rx, 0.08, 0);
       eaveGroup.add(tileRib);
     }
     g.add(eaveGroup);
 
-    // 16 Refractive Clear Glass Jars WITH Red/Gold/Green Spice Cylinders visible inside! + Cork Stoppers
+    // 16 Refractive Clear Glass Spice Jars + Cork Stoppers
     const jarGeo = new THREE.CylinderGeometry(0.088, 0.096, 0.24, 22);
     const jarInst = new THREE.InstancedMesh(jarGeo, mats.get('mat_glass_jar'), 16);
     const spiceGeo = new THREE.CylinderGeometry(0.068, 0.074, 0.155, 18);
@@ -3136,9 +3953,9 @@
     const corkInst = new THREE.InstancedMesh(corkGeo, corkMat, 16);
 
     const spiceColors = [
-      TEX.oklchRgb(0.52, 0.22, 28),  // paprika red
-      TEX.oklchRgb(0.76, 0.18, 84),  // turmeric gold
-      TEX.oklchRgb(0.46, 0.15, 138)  // dried herb green
+      TEX.oklchRgb(0.52, 0.22, 28),
+      TEX.oklchRgb(0.76, 0.18, 84),
+      TEX.oklchRgb(0.46, 0.15, 138)
     ];
     const dummy = new THREE.Object3D();
     const cTmp = new THREE.Color();
@@ -3173,7 +3990,6 @@
     spiceInst.instanceColor.needsUpdate = true;
     g.add(spiceInst, corkInst, jarInst);
 
-    // 3 Simultaneous 4-Legged Counter Stools
     [-1.55, 0, 1.55].forEach(function (sx) {
       const st = createGuestStool(mats, aoMat, false);
       st.position.set(sx, 0, -1.25);
@@ -3185,21 +4001,19 @@
     return g;
   }
 
-  // ---- E4-B. Stage 3: Royal Banquet Hall with Stone Architraves, Crimson Banners & Stone Terrace Balustrade ----
+  // ---- E4-B. Stage 3: Royal Banquet Hall with Stone Architraves, Crimson Banners & Balustrade ----
   function buildStage3RoyalSet(mats, aoMat) {
     const g = new THREE.Group();
     const stoneMat = mats.get('mat_stone_castle_pillar');
     const goldMat = mats.get('mat_metal_royal_gold');
     const crimsonMat = mats.get('mat_fabric_royal_carpet');
 
-    // Plush Royal Red Carpet with Golden Trim Border
     const carpetTrim = new THREE.Mesh(createBevelBox(6.76, 0.026, 5.76, 0.09, 0.008), goldMat);
     carpetTrim.position.set(0, 0.013, -0.5);
     const carpet = new THREE.Mesh(createBevelBox(6.52, 0.036, 5.52, 0.08, 0.010), crimsonMat);
     carpet.position.set(0, 0.020, -0.5);
     g.add(carpetTrim, carpet);
 
-    // 4 Sculpted Stone Columns + Connecting Stone Architrave Lintels & Crimson Royal Banners
     const colCoords = [[-3.8, -1.4], [3.8, -1.4], [-3.8, -3.7], [3.8, -3.7]];
     colCoords.forEach(function (cp) {
       const colPts = [
@@ -3223,7 +4037,6 @@
       pAo.position.set(cp[0], 0.005, cp[1]);
       g.add(pAo);
 
-      // Hanging Royal Crimson Velvet Pennant Banner with Gold Trim on front & back pillars
       const banner = new THREE.Group();
       banner.position.set(cp[0] + (cp[0] < 0 ? 0.44 : -0.44), 2.45, cp[1] + 0.12);
       const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.72, 12), goldMat);
@@ -3243,7 +4056,6 @@
       g.add(banner);
     });
 
-    // Overhead Stone Architrave Beams & Vaulted Arches linking the 4 Columns
     const frontArchBeam = new THREE.Mesh(createBevelBox(8.2, 0.28, 0.44, 0.04, 0.015), stoneMat);
     frontArchBeam.position.set(0, 3.68, -1.4);
     const backArchBeam = new THREE.Mesh(createBevelBox(8.2, 0.28, 0.44, 0.04, 0.015), stoneMat);
@@ -3259,7 +4071,6 @@
       g.add(sideArchBeam, vaultArc);
     });
 
-    // Rear Stone Terrace Balustrade (left & right of the Grand Easel)
     [-2.55, 2.55].forEach(function (bx) {
       const plinthRail = new THREE.Mesh(createBevelBox(2.15, 0.12, 0.28, 0.02, 0.01), stoneMat);
       plinthRail.position.set(bx, 0.06, -4.15);
@@ -3283,7 +4094,6 @@
       }
     });
 
-    // Ornate Two-Tier Golden Chandelier overhead
     const chandelier = new THREE.Group();
     chandelier.position.set(0, 3.58, -1.1);
     const chainRod = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.45, 12), goldMat);
@@ -3307,7 +4117,6 @@
     }
     g.add(chandelier);
 
-    // 4 Party Seats (-2.15, -0.72 [Sculpted Royal Throne with Armrests!], 0.72, 2.15)
     [-2.15, -0.72, 0.72, 2.15].forEach(function (sx, idx) {
       const isThrone = idx === 1;
       const st = createGuestStool(mats, aoMat, isThrone);
@@ -3325,8 +4134,7 @@
     return g;
   }
 
-  // ---- E2. Guest Stool: 4 Splayed Wooden Legs + Footrest Stretcher Ring + Tack-Studded Cushion (Seat top y = 0.41m!)
-  //          & Sculpted Armrest Royal Throne for Stage 3 King ----
+  // ---- E2. Guest Stool (Seat top strictly y = 0.41m!) + 4 Per-Leg Grounding AO Discs ----
   function createGuestStool(mats, aoMat, isRoyalThrone) {
     const g = new THREE.Group();
 
@@ -3334,24 +4142,23 @@
       const goldMat = mats.get('mat_metal_royal_gold');
       const velvetMat = mats.get('mat_fabric_royal_carpet');
 
-      // 4 Carved Golden Cabriole Legs
       [[-0.28, -0.24], [0.28, -0.24], [-0.28, 0.24], [0.28, 0.24]].forEach(function (lp) {
         const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.038, 0.32, 16), goldMat);
         leg.position.set(lp[0], 0.16, lp[1]);
         const pawFoot = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 12), goldMat);
         pawFoot.scale.set(1.0, 0.65, 1.25);
         pawFoot.position.set(lp[0], 0.025, lp[1] + 0.015);
-        g.add(leg, pawFoot);
+        const legAo = createContactAODisc(aoMat, 0.085, 0.085, 0.026);
+        legAo.position.set(lp[0], 0.026, lp[1] + 0.012);
+        g.add(leg, pawFoot, legAo);
       });
 
       const seatFrame = new THREE.Mesh(createBevelBox(0.72, 0.07, 0.62, 0.04, 0.015), goldMat);
       seatFrame.position.y = 0.31;
-      // Plush crimson velvet cushion whose top surface is strictly at y = 0.41m!
       const cushion = new THREE.Mesh(createBevelBox(0.66, 0.10, 0.56, 0.05, 0.022), velvetMat);
       cushion.position.y = 0.36;
       g.add(seatFrame, cushion);
 
-      // Sculpted Golden Armrests with Velvet Pads
       [-0.33, 0.33].forEach(function (ax) {
         const armPost = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.24, 14), goldMat);
         armPost.position.set(ax, 0.46, 0.18);
@@ -3364,7 +4171,6 @@
         g.add(armPost, armRail, armPad, scrollKnob);
       });
 
-      // High Carved Throne Backrest + Velvet Inlay + Finials
       const backFrame = new THREE.Mesh(createBevelBox(0.76, 0.96, 0.11, 0.08, 0.028), goldMat);
       backFrame.position.set(0, 0.86, -0.28);
       const backCushion = new THREE.Mesh(createBevelBox(0.58, 0.76, 0.06, 0.05, 0.018), velvetMat);
@@ -3377,11 +4183,11 @@
         g.add(finial);
       });
 
-      g.add(createContactAODisc(aoMat, 0.46, 0.44, 0.005));
+      g.add(createContactAODisc(aoMat, 0.46, 0.44, 0.025));
       return g;
     }
 
-    // Stages 1 & 2: 4 Splayed Turned Wood Legs + Circular Stretcher Footrest Ring + Brass-Tacked Thick Cushion
+    // Stages 1 & 2: 4 Splayed Turned Wood Legs + 4 Individual Foot Contact AO Discs!
     const darkWood = mats.get('mat_wood_dark_timber');
     for (let i = 0; i < 4; i++) {
       const ang = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
@@ -3389,12 +4195,16 @@
       legPivot.rotation.y = -ang;
       const legMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.024, 0.35, 14), darkWood);
       legMesh.position.set(0.20, 0.165, 0);
-      legMesh.rotation.z = 0.21; // Splayed outward 'ハ' stance
+      legMesh.rotation.z = 0.21;
       legPivot.add(legMesh);
       g.add(legPivot);
+
+      // Small dense contact shadow disc right under each splayed stool foot (r_foot ≈ 0.235m)
+      const footAo = createContactAODisc(aoMat, 0.068, 0.068, 0.006);
+      footAo.position.set(Math.cos(ang) * 0.235, 0.006, Math.sin(ang) * 0.235);
+      g.add(footAo);
     }
 
-    // Turned wooden under-seat apron + footrest stretcher ring
     const underPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.24, 0.045, 24), darkWood);
     underPlate.position.y = 0.315;
     const footRing = new THREE.Mesh(new THREE.TorusGeometry(0.215, 0.018, 12, 26), darkWood);
@@ -3402,7 +4212,6 @@
     footRing.position.y = 0.135;
     g.add(underPlate, footRing);
 
-    // Thick upholstered cushion whose top surface is strictly at y = 0.41m!
     const cushionPts = [
       new THREE.Vector2(0.008, 0.32),
       new THREE.Vector2(0.30, 0.32),
@@ -3417,7 +4226,6 @@
     );
     g.add(cushion);
 
-    // 10 Decorative Brass Upholstery Tack Studs around cushion skirt
     for (let t = 0; t < 10; t++) {
       const ta = (t / 10) * Math.PI * 2;
       const tack = new THREE.Mesh(new THREE.SphereGeometry(0.014, 10, 8), mats.get('mat_metal_royal_gold'));
@@ -3425,11 +4233,12 @@
       g.add(tack);
     }
 
-    g.add(createContactAODisc(aoMat, 0.40, 0.40, 0.005));
+    g.add(createContactAODisc(aoMat, 0.36, 0.36, 0.004));
     return g;
   }
 
   const ModelsModule = Object.freeze({
+    mergeBufferGeometriesSimple: mergeBufferGeometriesSimple,
     applyPlankUVs: applyPlankUVs,
     createBevelBox: createBevelBox,
     createPlaqueGeometry: createPlaqueGeometry,
@@ -3442,6 +4251,8 @@
     createKitchenMessNodes: createKitchenMessNodes,
     createFlowerPlanterGroup: createFlowerPlanterGroup,
     createGrandEaselGroup: createGrandEaselGroup,
+    createOrganicTreeTrunkGeometry: createOrganicTreeTrunkGeometry,
+    createLayeredWoodlandShrubGeometry: createLayeredWoodlandShrubGeometry,
     buildWorldEnvironment: buildWorldEnvironment
   });
 
