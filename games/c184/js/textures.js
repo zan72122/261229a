@@ -1,14 +1,16 @@
 /* global THREE */
 /**
  * js/textures.js
- * v2 Visual Overhaul (High-Speed Sub-Pixel Continuous Multi-Rate PBR Engine):
+ * v3 Visual Overhaul — Natural Matte Cave Rock, Cloth Half-Lambert Wrap, Subsurface Translucency & Unified Bioluminescence
  * - Gamut-mapped OKLCH color engine supporting true deep darks (L down to 0.008)
- * - Calibrated dark-cavern CaveRoomEnvironment (0.35x panel/light luminance so unlit rock stays truly dark while water/brass/crystal catch crisp speculars)
+ * - Calibrated dark-cavern CaveRoomEnvironment (0.22x panel luminance, moss-emerald ambient panel harmony, zero icy-silver wash)
  * - RoundedBoxGeometry for Three.js r128
- * - Continuous (zero nearest-neighbor LUT!) bilinearly interpolated float fields + direct per-pixel high-frequency micro-grain for <250ms total texture generation on iPad & Desktop
- * - Tangent-space normalMap (3x3 Sobel central difference with wrap-around) + roughnessMap + sRGB map triplet builder with trilinear mipmaps & anisotropy=8
- * - Multi-hierarchy stratified & fault-cracked cave rock (1024x1024, zero hexagonal Worley scales!), damp cave earth (1024x1024), chiseled flagstone, fluted wet dripstone, mirror puddle water, woven wool/twill fabrics, oiled leather, hair strands, directional fur, mushroom gills, pumice, wood end-grain & braided hemp rope
- * - Dedicated Genji-firefly yellow-green bioluminescent core, exponential radial halo (128x128), and spindle motion trail (64x128) textures
+ * - Continuous bilinearly interpolated float fields + direct per-pixel high-frequency micro-grain (<250ms generation)
+ * - Tangent-space normalMap (3x3 wrapped Sobel) + roughnessMap + sRGB map triplet builder with trilinear mipmaps & anisotropy=8
+ * - Natural matte ochre/brown/warm-gray stratified cave rock (roughness 0.78..0.98, metalness 0.0, zero metallic foil sheen)
+ * - Damp cave earth, chiseled flagstone, moss-weathered stone lantern granite, satin wet calcite dripstone, mirror puddle water,
+ *   woven wool/twill fabrics with Half-Lambert wrap & micro-fiber rim shader, oiled leather, chestnut hair strands, forged brass,
+ *   subsurface-translucent faceted crystals/mushroom caps/leaf-ears, and silhouette-fading volumetric lantern beam texture & shader
  */
 (function (global) {
   'use strict';
@@ -83,7 +85,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 2. Calibrated CaveRoomEnvironment (0.35x panel luminance) & RoundedBoxGeometry
+  // 2. Calibrated CaveRoomEnvironment (0.22x panel luminance) & RoundedBoxGeometry
   // ---------------------------------------------------------------------------
   class CaveRoomEnvironment extends THREE.Scene {
     constructor() {
@@ -92,19 +94,19 @@
       geometry.deleteAttribute('uv');
 
       const roomMaterial = new THREE.MeshStandardMaterial({
-        color: oklchToHex(0.085, 0.025, 254),
-        roughness: 0.92,
-        metalness: 0.02,
+        color: oklchToHex(0.08, 0.020, 76),
+        roughness: 0.94,
+        metalness: 0.0,
         side: THREE.BackSide
       });
       const boxMaterial = new THREE.MeshStandardMaterial({
-        color: oklchToHex(0.14, 0.035, 246),
-        roughness: 0.76,
-        metalness: 0.06
+        color: oklchToHex(0.13, 0.026, 82),
+        roughness: 0.84,
+        metalness: 0.0
       });
 
-      // Scaled by 0.35x (12 * 0.35 = 4.2) so dark cavern rock/floor never wash out in gray ambient
-      const mainLight = new THREE.PointLight(oklchToHex(0.80, 0.13, 76), 4.2, 30, 2);
+      // Scaled by 0.22x (12 * 0.22 = 2.64) so matte cave rock never picks up metallic ambient sheen
+      const mainLight = new THREE.PointLight(oklchToHex(0.80, 0.13, 92), 2.64, 30, 2);
       mainLight.position.set(0.4, 15.5, 0.3);
       this.add(mainLight);
 
@@ -138,17 +140,17 @@
         return m;
       };
 
-      const warmAmber = oklchToHex(0.80, 0.145, 74);
-      const fireflyGreen = oklchToHex(0.78, 0.18, 132);
-      const coolCyan = oklchToHex(0.70, 0.115, 212);
+      const warmAmber = oklchToHex(0.80, 0.140, 92);
+      const fireflyGreen = oklchToHex(0.78, 0.180, 130);
+      const coolCyan = oklchToHex(0.58, 0.080, 150); // Subdued forest-emerald gray (zero icy blue reflection!)
 
       const panels = [
-        [[-16.1, 14.3, 8.2], [0.1, 2.5, 2.8], warmAmber, 4.2 * 0.35],
-        [[-16.1, 18.0, -8.2], [0.1, 2.5, 2.8], coolCyan, 3.6 * 0.35],
-        [[14.9, 12.2, -1.8], [0.15, 4.3, 6.3], warmAmber, 2.5 * 0.35],
-        [[-0.46, 8.9, 14.5], [4.4, 5.4, 0.1], coolCyan, 3.2 * 0.35],
-        [[3.2, 11.5, -12.5], [2.5, 2.0, 0.1], fireflyGreen, 2.6 * 0.35],
-        [[0.0, 20.0, 0.0], [2.2, 0.1, 2.2], warmAmber, 5.5 * 0.35]
+        [[-16.1, 14.3, 8.2], [0.1, 2.5, 2.8], warmAmber, 4.2 * 0.22],
+        [[-16.1, 18.0, -8.2], [0.1, 2.5, 2.8], coolCyan, 3.6 * 0.22],
+        [[14.9, 12.2, -1.8], [0.15, 4.3, 6.3], warmAmber, 2.5 * 0.22],
+        [[-0.46, 8.9, 14.5], [4.4, 5.4, 0.1], coolCyan, 3.2 * 0.22],
+        [[3.2, 11.5, -12.5], [2.5, 2.0, 0.1], fireflyGreen, 2.6 * 0.22],
+        [[0.0, 20.0, 0.0], [2.2, 0.1, 2.2], warmAmber, 5.5 * 0.22]
       ];
       for (let i = 0; i < panels.length; i++) {
         const mesh = new THREE.Mesh(geometry, makeAreaMat(panels[i][2], panels[i][3]));
@@ -274,7 +276,6 @@
     return t * t * (3 - 2 * t);
   }
 
-  // Ultra-fast bitwise power-of-2 tileable value noise (freqX, freqY must be powers of 2: 2,4,8,16,32,64,128)
   function fastNoisePow2(u, v, freqX, freqY, salt) {
     const maskX = freqX - 1;
     const maskY = freqY - 1;
@@ -333,10 +334,6 @@
     return nx0 + (nx1 - nx0) * sy;
   }
 
-  function tileNoise(u, v, freq) {
-    return tileNoiseAniso(u, v, freq, freq, 0);
-  }
-
   function tileFbm(u, v, baseFreq, octaves) {
     let sum = 0;
     let amp = 0.5;
@@ -389,8 +386,6 @@
     return sum / norm;
   }
 
-  // Bakes a power-of-2 Float32 scalar field and evaluates it with continuous sub-pixel bilinear interpolation
-  // (Zero nearest-neighbor stair-stepping; accelerates smooth domain-warp & cellular fields by 16x-30x!)
   function bakeScalarField(gridN, evalFn) {
     const arr = new Float32Array(gridN * gridN);
     const inv = 1.0 / gridN;
@@ -424,7 +419,6 @@
     return (v00 + (v10 - v00) * fx) * (1.0 - fy) + (v01 + (v11 - v01) * fx) * fy;
   }
 
-  // Continuous Worley field baker (evaluated smoothly via bilinear interpolation — NEVER nearest-neighbor!)
   function bakeWorleyField(gridN, cellsX, cellsY, jitter = 0.72) {
     const f1Field = new Float32Array(gridN * gridN);
     const edgeField = new Float32Array(gridN * gridN);
@@ -587,12 +581,12 @@
   // 4. Multi-Hierarchy Procedural PBR Texture Generators
   // ---------------------------------------------------------------------------
 
-  // (1) Damp Cave Earth, Gravel & Mossy Mud Base Floor — 1024x1024, repeat(3, 11) (Zero Worley hex tiles!)
+  // (1) Damp Cave Earth, Gravel & Mossy Mud Base Floor — 1024x1024, repeat(3, 11)
   function createCaveGroundTextures() {
-    const soilDark = oklchToRGB255(0.12, 0.030, 245);
-    const soilMid = oklchToRGB255(0.20, 0.042, 72);
-    const gravelWarm = oklchToRGB255(0.26, 0.048, 66);
-    const dampMoss = oklchToRGB255(0.19, 0.060, 145);
+    const soilDark = oklchToRGB255(0.115, 0.025, 66);
+    const soilMid = oklchToRGB255(0.205, 0.042, 70);
+    const gravelWarm = oklchToRGB255(0.265, 0.048, 66);
+    const dampMoss = oklchToRGB255(0.195, 0.060, 144);
 
     const N = 256;
     const warpXField = bakeScalarField(128, (u, v) => tileFbm(u, v, 2, 2) - 0.5);
@@ -628,28 +622,29 @@
       g += (dampMoss[1] - g) * mossMask * 0.75;
       b += (dampMoss[2] - b) * mossMask * 0.75;
 
-      const wetDarken = 1.0 - dampHollow * 0.34;
+      const wetDarken = 1.0 - dampHollow * 0.32;
       const microShade = 0.84 + 0.30 * gravel + 0.12 * pebblePeak;
       out.r = Math.max(4, Math.min(235, Math.round(r * wetDarken * microShade)));
       out.g = Math.max(4, Math.min(235, Math.round(g * wetDarken * microShade)));
       out.b = Math.max(5, Math.min(235, Math.round(b * wetDarken * microShade)));
 
       out.height = clamp01(0.32 + macroUndul * 0.34 + gravel * 0.24 + pebblePeak * 0.18 - dampHollow * 0.16);
-      out.rough = clamp01(0.86 - dampHollow * 0.42 + mossMask * 0.08 - pebblePeak * 0.12);
-    }, 2.6);
+      out.rough = clamp01(0.88 - dampHollow * 0.22 + mossMask * 0.08 - pebblePeak * 0.08);
+    }, 2.3);
   }
 
-  // (2) Stratified & Fault-Fractured Cave Rock — 1024x1024, repeat(1.5, 1.5) (Zero Worley hex scales!)
-  function createCaveRockTextures(size = 1024, repeatX = 1.5, repeatY = 1.5, hueShift = 252, baseL = 0.30) {
-    const abyssCrack = oklchToRGB255(0.08, 0.025, 254);
-    const shadowFace = oklchToRGB255(Math.max(0.13, baseL - 0.11), 0.032, hueShift + 4);
-    const dryLimestone = oklchToRGB255(baseL, 0.038, hueShift - 8);
-    const quartzVein = oklchToRGB255(Math.min(0.56, baseL + 0.15), 0.052, 70);
+  // (2) Natural Matte Stratified Sedimentary Cave Rock — 1024x1024, repeat(1.5, 1.5)
+  // Strictly non-metallic dielectric matte rock (roughness 0.78..0.98, normalStrength 2.0, warm ochre-brown + weathered gray)
+  function createCaveRockTextures(size = 1024, repeatX = 1.5, repeatY = 1.5, hueShift = 66, baseL = 0.36) {
+    const abyssCrack = oklchToRGB255(0.085, 0.022, 62);
+    const shadowFace = oklchToRGB255(Math.max(0.18, baseL - 0.12), 0.042, hueShift - 8);
+    const dryLimestone = oklchToRGB255(baseL, 0.046, hueShift + 4);
+    const ochreStrata = oklchToRGB255(Math.min(0.48, baseL + 0.10), 0.062, 74);
+    const weatheredGray = oklchToRGB255(baseL - 0.03, 0.016, 95);
 
     const sin14 = Math.sin((14 * Math.PI) / 180);
     const cos14 = Math.cos((14 * Math.PI) / 180);
 
-    // Pre-bake smooth continuous 256x256 macro/ridge fields -> bilinearly evaluated + direct 1024px micro grain!
     const warpXField = bakeScalarField(128, (u, v) => (tileFbm(u, v, 2, 3) - 0.5) * 0.38);
     const warpYField = bakeScalarField(128, (u, v) => (tileFbm(u + 0.33, v + 0.61, 2, 3) - 0.5) * 0.38);
     const bedJitField = bakeScalarField(128, (u, v) => tileFbm(u, v, 4, 2));
@@ -659,7 +654,7 @@
     const seepField = bakeScalarField(128, (u, v) => tileFbmAniso(u, v, 6, 2, 3, 89));
 
     return buildTextureTriplet(size, repeatX, repeatY, (u, v, out) => {
-      // Layer 1 (weight 0.50): Domain-warped 14-deg tilted geological bedding planes & stepped terraces
+      // Layer 1: Domain-warped 14-deg tilted geological bedding planes & stepped terraces
       const warpX = sampleBilinear(warpXField, 128, u, v);
       const warpY = sampleBilinear(warpYField, 128, u, v);
       const wu = u + warpX;
@@ -671,7 +666,7 @@
       const terraceStep = smoothstep(0.04, 0.30, bedFrac) * (1.0 - smoothstep(0.86, 0.99, bedFrac) * 0.45);
       const macroPlane = 0.55 * terraceStep + 0.45 * macroNoise;
 
-      // Layer 2 (weight 0.35): Anisotropic Ridged Multifractal fault fractures (4x9 + 7x5) + 1024px sharp micro-jag
+      // Layer 2: Anisotropic Ridged Multifractal fault fractures + 1024px micro-jag
       const microJag = (fastNoisePow2(u, v, 32, 32, 17) - 0.5) * 0.018;
       const ridgeVert = sampleBilinear(ridgeVertField, 256, u + warpX * 0.42 + microJag, v + warpY * 0.25);
       const ridgeDiag = sampleBilinear(ridgeDiagField, 256, u + warpX * 0.28, v + warpY * 0.28 + microJag);
@@ -680,7 +675,7 @@
       const crackCut = smoothstep(0.50, 0.83, fracturePeak);
       const secondaryChisel = sampleBilinear(chiselField, 256, wu * 0.8, wv * 0.8);
 
-      // Layer 3 (weight 0.15): Full-1024px crisp mineral grain (freq=32 & 64) + vertical groundwater seep streaks
+      // Layer 3: Full-1024px mineral grain + damp groundwater seep darkening (color-only, strictly matte!)
       const mineralGrain = fastNoisePow2(u, v, 32, 32, 17) * 0.62 + fastNoisePow2(u, v, 64, 64, 41) * 0.38;
       const seepNoise = sampleBilinear(seepField, 128, u + warpX * 0.16, v);
       const seepMask = smoothstep(0.52, 0.65, seepNoise);
@@ -699,11 +694,19 @@
       let g = shadowFace[1] + (dryLimestone[1] - shadowFace[1]) * rockTone;
       let b = shadowFace[2] + (dryLimestone[2] - shadowFace[2]) * rockTone;
 
-      r += (quartzVein[0] - r) * veinBand * 0.82;
-      g += (quartzVein[1] - g) * veinBand * 0.82;
-      b += (quartzVein[2] - b) * veinBand * 0.82;
+      // Gentle transition (0.35..0.65) between ochre-brown sedimentary bed and weathered warm-gray rock face
+      const grayBlend = smoothstep(0.35, 0.65, macroNoise) * 0.52;
+      const grayToneScale = 0.74 + 0.42 * rockTone;
+      r += (weatheredGray[0] * grayToneScale - r) * grayBlend;
+      g += (weatheredGray[1] * grayToneScale - g) * grayBlend;
+      b += (weatheredGray[2] * grayToneScale - b) * grayBlend;
 
-      const wetDark = 1.0 - seepMask * 0.38;
+      // Subdued warm ochre geological strata vein (replaces bright silvery quartzVein)
+      r += (ochreStrata[0] - r) * veinBand * 0.76;
+      g += (ochreStrata[1] - g) * veinBand * 0.76;
+      b += (ochreStrata[2] - b) * veinBand * 0.76;
+
+      const wetDark = 1.0 - seepMask * 0.30;
       r *= wetDark;
       g *= wetDark;
       b *= wetDark;
@@ -712,25 +715,26 @@
       g += (abyssCrack[1] - g) * crackCut;
       b += (abyssCrack[2] - b) * crackCut;
 
-      out.r = Math.max(4, Math.min(242, Math.round(r)));
-      out.g = Math.max(5, Math.min(242, Math.round(g)));
-      out.b = Math.max(7, Math.min(245, Math.round(b)));
+      out.r = Math.max(4, Math.min(238, Math.round(r)));
+      out.g = Math.max(5, Math.min(236, Math.round(g)));
+      out.b = Math.max(6, Math.min(234, Math.round(b)));
       out.height = clamp01(finalHeight);
 
-      // Dry rock: 0.88..0.95 | Mineral veins: 0.52..0.64 | Wet groundwater seeps: 0.14..0.24
-      let rough = 0.88 + 0.07 * (1.0 - mineralGrain);
-      rough += (0.56 - rough) * clamp01(veinBand * 1.15);
-      rough += (0.16 + 0.07 * mineralGrain - rough) * seepMask;
-      rough += (0.94 - rough) * crackCut * 0.7;
-      out.rough = clamp01(rough);
-    }, 3.1);
+      // Strictly matte dielectric rock roughness: dry 0.91..0.97 | strata 0.85+ | damp seep >= 0.78 | crack 0.97
+      let rough = 0.91 + 0.06 * (1.0 - mineralGrain);
+      rough += (0.85 - rough) * clamp01(veinBand);
+      const seepRough = 0.78 + 0.05 * mineralGrain;
+      rough += (seepRough - rough) * seepMask;
+      rough += (0.97 - rough) * crackCut;
+      out.rough = Math.max(0.78, Math.min(0.98, rough));
+    }, 2.0);
   }
 
   // (3) Chiseled 3D Flagstone Slab Texture — 512x512
   function createFlagstoneTextures() {
-    const stoneHigh = oklchToRGB255(0.82, 0.015, 75);
-    const stoneLow = oklchToRGB255(0.58, 0.020, 250);
-    const crackDark = oklchToRGB255(0.32, 0.022, 252);
+    const stoneHigh = oklchToRGB255(0.82, 0.016, 75);
+    const stoneLow = oklchToRGB255(0.58, 0.020, 72);
+    const crackDark = oklchToRGB255(0.30, 0.022, 66);
 
     const warpF = bakeScalarField(128, (u, v) => tileFbm(u, v, 4, 2) - 0.5);
     const undulF = bakeScalarField(128, (u, v) => tileFbm(u, v, 4, 3));
@@ -763,15 +767,15 @@
       out.g = Math.round(g);
       out.b = Math.round(b);
       out.height = clamp01(0.45 + planarUndul * 0.32 + chisel * 0.10 + grit * 0.13 - hairline * 0.36);
-      out.rough = clamp01(0.80 + 0.06 * (1.0 - grit) - dampPatch * 0.48);
-    }, 2.4);
+      out.rough = clamp01(0.82 + 0.08 * (1.0 - grit) - dampPatch * 0.24);
+    }, 2.1);
   }
 
   // (4) Carved Cave Masonry & Moss-Weathered Stone Lantern Granite — 512x512
   function createCarvedStoneTextures() {
-    const stoneBase = oklchToRGB255(0.45, 0.042, 74);
-    const stoneShade = oklchToRGB255(0.28, 0.035, 248);
-    const mossTint = oklchToRGB255(0.33, 0.078, 144);
+    const stoneBase = oklchToRGB255(0.41, 0.045, 76);
+    const stoneShade = oklchToRGB255(0.24, 0.032, 70);
+    const mossTint = oklchToRGB255(0.32, 0.082, 140);
     const macroF = bakeScalarField(128, (u, v) => tileFbm(u, v, 4, 3));
     const mossF = bakeScalarField(128, (u, v) => tileFbm(u + 0.21, v, 4, 2));
 
@@ -779,30 +783,30 @@
       const macro = sampleBilinear(macroF, 128, u, v);
       const grain = fastNoisePow2(u, v, 32, 32, 7) * 0.65 + fastNoisePow2(u, v, 64, 64, 19) * 0.35;
       const pit = smoothstep(0.68, 0.88, grain);
-      const moss = smoothstep(0.58, 0.80, sampleBilinear(mossF, 128, u, v)) * (0.6 + 0.4 * grain);
+      const moss = smoothstep(0.56, 0.80, sampleBilinear(mossF, 128, u, v)) * (0.6 + 0.4 * grain);
 
       const t = clamp01(macro * 0.62 + grain * 0.38 - pit * 0.25);
       let r = stoneShade[0] + (stoneBase[0] - stoneShade[0]) * t;
       let g = stoneShade[1] + (stoneBase[1] - stoneShade[1]) * t;
       let b = stoneShade[2] + (stoneBase[2] - stoneShade[2]) * t;
 
-      r += (mossTint[0] - r) * moss * 0.72;
-      g += (mossTint[1] - g) * moss * 0.72;
-      b += (mossTint[2] - b) * moss * 0.72;
+      r += (mossTint[0] - r) * moss * 0.74;
+      g += (mossTint[1] - g) * moss * 0.74;
+      b += (mossTint[2] - b) * moss * 0.74;
 
       out.r = Math.round(r);
       out.g = Math.round(g);
       out.b = Math.round(b);
       out.height = clamp01(0.46 + macro * 0.30 + grain * 0.18 - pit * 0.24 + moss * 0.08);
-      out.rough = clamp01(0.68 + 0.20 * (1.0 - macro) + moss * 0.12);
-    }, 2.3);
+      out.rough = clamp01(0.82 + 0.12 * (1.0 - macro) + moss * 0.05);
+    }, 2.0);
   }
 
-  // (5) Wet Fluted Calcite Dripstone (Stalactites & Stalagmites) — 512x512
+  // (5) Wet Fluted Calcite Dripstone (Stalactites & Stalagmites) — 512x512 (dull moist sheen, zero metallic glare)
   function createDripstoneTextures() {
     const calciteDark = oklchToRGB255(0.26, 0.045, 68);
     const calciteWarm = oklchToRGB255(0.46, 0.062, 74);
-    const mineralCream = oklchToRGB255(0.58, 0.055, 80);
+    const mineralCream = oklchToRGB255(0.56, 0.055, 80);
     const warpF = bakeScalarField(128, (u, v) => (tileFbm(u, v, 4, 2) - 0.5) * 0.12);
 
     return buildTextureTriplet(512, 2, 1, (u, v, out) => {
@@ -826,11 +830,11 @@
       out.g = Math.round(g);
       out.b = Math.round(b);
       out.height = clamp01(0.28 + fluting * 0.54 + dripRing * 0.10 + micro * 0.08);
-      out.rough = clamp01(0.14 + 0.16 * (1.0 - fluting) + 0.05 * micro);
-    }, 2.6);
+      out.rough = clamp01(0.52 + 0.18 * (1.0 - fluting) + 0.06 * micro);
+    }, 1.9);
   }
 
-  // (6) Weathered Cedar Wood Planks & Logs — 512x512
+  // (6) Weathered Cedar Wood Planks & Bark Logs — 512x512
   function createWoodPlankTextures() {
     const woodDark = oklchToRGB255(0.28, 0.072, 52);
     const woodLight = oklchToRGB255(0.49, 0.098, 64);
@@ -861,8 +865,8 @@
       out.g = Math.round(g);
       out.b = Math.round(b);
       out.height = clamp01(seamMask * (0.48 + 0.38 * grain + 0.14 * fiber));
-      out.rough = clamp01(0.56 + 0.30 * (1 - grain) + (1 - seamMask) * 0.10);
-    }, 2.2);
+      out.rough = clamp01(0.62 + 0.26 * (1 - grain) + (1 - seamMask) * 0.10);
+    }, 2.1);
   }
 
   // (7) Log Wood End-Grain Concentric Growth Rings — 256x256
@@ -903,8 +907,8 @@
       out.g = Math.round(g);
       out.b = Math.round(b);
       out.height = clamp01(0.45 + rings * 0.28 - radialCrack * 0.35 - barkMask * 0.15);
-      out.rough = clamp01(0.72 + 0.18 * (1 - rings));
-    }, 2.0);
+      out.rough = clamp01(0.76 + 0.16 * (1 - rings));
+    }, 1.9);
   }
 
   // (8) Braided Hemp Rope Lashings — 256x256
@@ -923,14 +927,14 @@
       out.b = Math.round(hempDark[2] + (hempLight[2] - hempDark[2]) * t);
       out.height = clamp01(0.22 + Math.pow(strand, 0.8) * 0.62 + fiber * 0.16);
       out.rough = clamp01(0.88 + 0.08 * (1 - fray));
-    }, 2.6);
+    }, 2.4);
   }
 
   // (9) Neutral Thick Wool / Linen Woven Cloth — 512x512
   function createWovenFabricTextures(repeat = 3) {
-    const threadA = oklchToRGB255(0.84, 0.012, 78);
-    const threadB = oklchToRGB255(0.66, 0.015, 72);
-    const highlight = oklchToRGB255(0.92, 0.010, 82);
+    const threadA = oklchToRGB255(0.86, 0.012, 78);
+    const threadB = oklchToRGB255(0.70, 0.015, 72);
+    const highlight = oklchToRGB255(0.93, 0.010, 82);
     const foldF = bakeScalarField(128, (u, v) => tileFbm(u, v, 4, 3));
 
     return buildTextureTriplet(512, repeat, repeat, (u, v, out) => {
@@ -954,14 +958,14 @@
       out.g = Math.round(g);
       out.b = Math.round(b);
       out.height = clamp01(0.32 + 0.42 * weave + 0.18 * fold + 0.08 * fuzz);
-      out.rough = clamp01(0.84 + 0.12 * (1 - weave));
-    }, 1.9);
+      out.rough = clamp01(0.86 + 0.10 * (1 - weave));
+    }, 1.8);
   }
 
   // (10) Diagonal Twill Knit Fabric (Scarf) — 512x512
   function createTwillFabricTextures() {
-    const yarnHigh = oklchToRGB255(0.86, 0.015, 40);
-    const yarnShadow = oklchToRGB255(0.62, 0.020, 28);
+    const yarnHigh = oklchToRGB255(0.88, 0.015, 40);
+    const yarnShadow = oklchToRGB255(0.66, 0.020, 28);
     const macroF = bakeScalarField(128, (u, v) => tileFbm(u, v, 4, 2));
 
     return buildTextureTriplet(512, 3, 3, (u, v, out) => {
@@ -975,8 +979,8 @@
       out.g = Math.round(yarnShadow[1] + (yarnHigh[1] - yarnShadow[1]) * t);
       out.b = Math.round(yarnShadow[2] + (yarnHigh[2] - yarnShadow[2]) * t);
       out.height = clamp01(0.28 + knit * 0.54 + macro * 0.18);
-      out.rough = clamp01(0.80 + 0.14 * (1 - knit));
-    }, 2.2);
+      out.rough = clamp01(0.84 + 0.12 * (1 - knit));
+    }, 2.0);
   }
 
   // (11) Oiled Chestnut Leather — 512x512
@@ -1002,8 +1006,8 @@
 
   // (12) Directional Hair Locks & Strands — 512x512
   function createHairStrandTextures() {
-    const strandBright = oklchToRGB255(0.84, 0.024, 52);
-    const strandDeep = oklchToRGB255(0.52, 0.028, 44);
+    const strandBright = oklchToRGB255(0.86, 0.026, 52);
+    const strandDeep = oklchToRGB255(0.56, 0.030, 44);
 
     return buildTextureTriplet(512, 2, 2, (u, v, out) => {
       const lock = 0.5 + 0.5 * Math.sin((u * 14 + (fastNoisePow2(u, v, 4, 4, 3) - 0.5) * 1.4) * Math.PI * 2);
@@ -1016,7 +1020,7 @@
       out.b = Math.round(strandDeep[2] + (strandBright[2] - strandDeep[2]) * t);
       out.height = clamp01(0.28 + lock * 0.36 + fine * 0.36);
       out.rough = clamp01(0.46 + 0.18 * (1 - fine));
-    }, 2.1);
+    }, 2.0);
   }
 
   // (13) Forged & Brushed Antique Brass — 512x512
@@ -1042,8 +1046,8 @@
 
   // (14) Subterranean Lake Water Ripples & Continuous Caustics — 512x512
   function createWaterRippleTextures() {
-    const deepWater = oklchToRGB255(0.11, 0.048, 236);
-    const causticCol = oklchToRGB255(0.38, 0.095, 204);
+    const deepWater = oklchToRGB255(0.10, 0.038, 178);
+    const causticCol = oklchToRGB255(0.34, 0.085, 160);
     const w1F = bakeScalarField(128, (u, v) => tileFbm(u, v, 4, 3) - 0.5);
     const caustW = bakeWorleyField(256, 7, 7, 0.78);
 
@@ -1059,13 +1063,13 @@
       out.b = Math.round(deepWater[2] + (causticCol[2] - deepWater[2]) * mix);
       out.height = clamp01(0.34 + 0.42 * ripple + 0.24 * caustic);
       out.rough = clamp01(0.04 + 0.10 * (1 - ripple));
-    }, 1.6);
+    }, 1.5);
   }
 
   // (15) Mirror Puddle Micro-Ripple Water — 512x512
   function createPuddleWaterTextures() {
-    const puddleDark = oklchToRGB255(0.10, 0.040, 235);
-    const puddleTint = oklchToRGB255(0.18, 0.055, 220);
+    const puddleDark = oklchToRGB255(0.09, 0.032, 175);
+    const puddleTint = oklchToRGB255(0.17, 0.048, 162);
     const wF = bakeScalarField(128, (u, v) => tileFbm(u, v, 4, 2) - 0.5);
 
     return buildTextureTriplet(512, 2, 2, (u, v, out) => {
@@ -1084,9 +1088,9 @@
 
   // (16) Faceted Quartz Crystal & Internal Refraction Veins — 512x512
   function createCrystalFacetTextures() {
-    const core = oklchToRGB255(0.82, 0.025, 210);
-    const deep = oklchToRGB255(0.54, 0.035, 222);
-    const prism = oklchToRGB255(0.94, 0.015, 195);
+    const core = oklchToRGB255(0.80, 0.022, 155);
+    const deep = oklchToRGB255(0.54, 0.030, 162);
+    const prism = oklchToRGB255(0.90, 0.016, 145);
     const facetW = bakeWorleyField(256, 5, 5, 0.72);
     const veinF = bakeScalarField(256, (u, v) => tileRidgedAniso(u, v, 3, 6, 2, 3.6, 107));
 
@@ -1102,7 +1106,7 @@
       let g = deep[1] + (core[1] - deep[1]) * t;
       let b = deep[2] + (core[2] - deep[2]) * t;
 
-      const glint = clamp01(facetEdge * 0.70 + internalVein * 0.65);
+      const glint = clamp01(facetEdge * 0.65 + internalVein * 0.58);
       r += (prism[0] - r) * glint;
       g += (prism[1] - g) * glint;
       b += (prism[2] - b) * glint;
@@ -1111,8 +1115,8 @@
       out.g = Math.round(g);
       out.b = Math.round(b);
       out.height = clamp01(0.38 + 0.36 * cId + 0.14 * facetEdge + 0.12 * stria);
-      out.rough = clamp01(0.05 + 0.08 * (1 - stria));
-    }, 1.8);
+      out.rough = clamp01(0.06 + 0.08 * (1 - stria));
+    }, 1.7);
   }
 
   // (17) Directional Brushed Animal Fur — 512x512
@@ -1171,10 +1175,10 @@
     }, 1.4);
   }
 
-  // (19) Radial Mushroom Underside Gills (Lamellae) — 512x512
+  // (19) Radial Mushroom Underside Gills (Lamellae) — 512x512 (Forest-emerald bioluminescence harmony)
   function createMushroomGillTextures() {
-    const ridgeHigh = oklchToRGB255(0.88, 0.025, 175);
-    const gillDeep = oklchToRGB255(0.48, 0.040, 192);
+    const ridgeHigh = oklchToRGB255(0.86, 0.028, 152);
+    const gillDeep = oklchToRGB255(0.48, 0.042, 162);
 
     return buildTextureTriplet(512, 1, 1, (u, v, out) => {
       const gill = Math.pow(0.5 + 0.5 * Math.sin(u * 52 * Math.PI * 2), 0.72);
@@ -1185,8 +1189,8 @@
       out.g = Math.round(gillDeep[1] + (ridgeHigh[1] - gillDeep[1]) * t);
       out.b = Math.round(gillDeep[2] + (ridgeHigh[2] - gillDeep[2]) * t);
       out.height = clamp01(0.20 + t * 0.72);
-      out.rough = clamp01(0.45 + 0.25 * (1 - t));
-    }, 2.4);
+      out.rough = clamp01(0.48 + 0.24 * (1 - t));
+    }, 2.3);
   }
 
   // (20) Vesicular Volcanic Pumice Stone (Frog Swim-Ring) — 512x512
@@ -1212,7 +1216,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 5. Special Bioluminescent Firefly Halo, Motion Trail, Wet Rim & AO Textures
+  // 5. Bioluminescent Firefly Halo, Motion Trail, Volumetric Beam, Wet Rim & AO
   // ---------------------------------------------------------------------------
   function createFireflyHaloTexture() {
     const size = 128;
@@ -1304,15 +1308,57 @@
     return tex;
   }
 
+  // Soft Longitudinal Volumetric Lantern Beam Texture (64x256: uniform in u, smooth rise 0..0.08 -> pow(1-v, 2.2) falloff to 0)
+  function createLanternBeamTexture() {
+    const w = 64;
+    const h = 256;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(w, h);
+    const data = img.data;
+
+    const colNear = oklchToRGB255(0.90, 0.16, 98);
+    const colFar = oklchToRGB255(0.76, 0.17, 118);
+
+    // Note: CanvasTexture default flipY=true maps y=0 to uv.y=1 (cone apex/lantern mouth) and y=h-1 to uv.y=0 (beam tip)
+    for (let y = 0; y < h; y++) {
+      const v = y / (h - 1);
+      const mouthRise = smoothstep(0.0, 0.08, v);
+      const decay = v <= 0.08 ? 1.0 : Math.pow(Math.max(0, 1.0 - (v - 0.08) / 0.92), 2.2);
+      const aByte = Math.round(clamp01(mouthRise * decay) * 255);
+      const rByte = Math.round(colNear[0] + (colFar[0] - colNear[0]) * v);
+      const gByte = Math.round(colNear[1] + (colFar[1] - colNear[1]) * v);
+      const bByte = Math.round(colNear[2] + (colFar[2] - colNear[2]) * v);
+
+      const rowOff = y * w;
+      for (let x = 0; x < w; x++) {
+        const idx = (rowOff + x) << 2;
+        data[idx] = rByte;
+        data[idx + 1] = gByte;
+        data[idx + 2] = bByte;
+        data[idx + 3] = aByte;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    if (THREE.sRGBEncoding) tex.encoding = THREE.sRGBEncoding;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
   function createContactShadowTexture() {
     const size = 256;
     const c = document.createElement('canvas');
     c.width = c.height = size;
     const ctx = c.getContext('2d');
     const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.04, size / 2, size / 2, size * 0.49);
-    grad.addColorStop(0.0, 'rgba(2, 4, 10, 0.86)');
-    grad.addColorStop(0.42, 'rgba(3, 5, 13, 0.54)');
-    grad.addColorStop(0.76, 'rgba(4, 6, 15, 0.16)');
+    grad.addColorStop(0.0, 'rgba(2, 4, 10, 0.88)');
+    grad.addColorStop(0.42, 'rgba(3, 5, 13, 0.58)');
+    grad.addColorStop(0.76, 'rgba(4, 6, 15, 0.18)');
     grad.addColorStop(1.0, 'rgba(4, 6, 15, 0.0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
@@ -1328,7 +1374,7 @@
     const ctx = c.getContext('2d');
     const img = ctx.createImageData(size, size);
     const data = img.data;
-    const col = oklchToRGB255(0.76, 0.09, 200);
+    const col = oklchToRGB255(0.76, 0.10, 156);
     const half = (size - 1) * 0.5;
 
     for (let y = 0; y < size; y++) {
@@ -1360,9 +1406,9 @@
     const ctx = c.getContext('2d');
     for (let y = 0; y < 512; y++) {
       const t = y / 511;
-      const L = 0.038 * Math.pow(1 - t, 1.8) + 0.024;
-      const C = 0.025 * (1 - t * 0.4);
-      const h = 248 + 12 * t;
+      const L = 0.040 * Math.pow(1 - t, 1.8) + 0.024;
+      const C = 0.022 * (1 - t * 0.4);
+      const h = 235 + 10 * t;
       ctx.fillStyle = oklchToCSS(L, C, h);
       ctx.fillRect(0, y, 64, 1);
     }
@@ -1373,36 +1419,165 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 6. Complete Material Library Builder
+  // 6. Custom PBR Shader Extensions (Cloth Half-Lambert Wrap, Subsurface Translucency, Soft Beam Cone)
+  // ---------------------------------------------------------------------------
+
+  // (A) Half-Lambert Soft Cloth Wrap (wrap = 0.28) + Micro-Fiber Grazing Rim for Felt & Woven Wool
+  function applySoftClothWrapShader(mat) {
+    mat.onBeforeCompile = function (shader) {
+      let physChunk = THREE.ShaderChunk.lights_physical_pars_fragment;
+      physChunk = physChunk
+        .replace(
+          'float dotNL = saturate( dot( geometry.normal, directLight.direction ) );',
+          [
+            'float rawClothDotNL = dot( geometry.normal, directLight.direction );',
+            'float dotNL = saturate( rawClothDotNL );',
+            'float clothWrapNL = max( 0.0, ( rawClothDotNL + 0.28 ) / 1.28 );'
+          ].join('\n')
+        )
+        .replace(
+          'reflectedLight.directDiffuse += ( 1.0 - clearcoatDHR ) * irradiance * BRDF_Diffuse_Lambert( material.diffuseColor );',
+          [
+            'vec3 clothWrapIrradiance = clothWrapNL * directLight.color;',
+            '#ifndef PHYSICALLY_CORRECT_LIGHTS',
+            '  clothWrapIrradiance *= PI;',
+            '#endif',
+            'reflectedLight.directDiffuse += ( 1.0 - clearcoatDHR ) * clothWrapIrradiance * BRDF_Diffuse_Lambert( material.diffuseColor );'
+          ].join('\n')
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <lights_physical_pars_fragment>', physChunk)
+        .replace(
+          '#include <lights_fragment_end>',
+          [
+            '#include <lights_fragment_end>',
+            'float clothFiberRim = pow( 1.0 - saturate( dot( geometry.normal, geometry.viewDir ) ), 3.2 );',
+            'reflectedLight.directDiffuse += clothFiberRim * 0.14 * reflectedLight.directDiffuse;'
+          ].join('\n')
+        );
+    };
+    mat.customProgramCacheKey = function () {
+      return 'cave_soft_cloth_wrap_v3';
+    };
+    const baseClone = mat.clone.bind(mat);
+    mat.clone = function () {
+      const cloned = baseClone();
+      applySoftClothWrapShader(cloned);
+      return cloned;
+    };
+    return mat;
+  }
+
+  // (B) Subsurface Edge Translucency Shader for Crystals, Night-Mushroom Caps & Supple Leaf-Ears
+  function applySubsurfaceTranslucencyShader(mat, tintColor) {
+    const tint = tintColor.clone();
+    mat.onBeforeCompile = function (shader) {
+      shader.uniforms.uTranslucencyTint = { value: tint };
+
+      let physChunk = THREE.ShaderChunk.lights_physical_pars_fragment;
+      physChunk = 'uniform vec3 uTranslucencyTint;\n' + physChunk.replace(
+        'reflectedLight.directDiffuse += ( 1.0 - clearcoatDHR ) * irradiance * BRDF_Diffuse_Lambert( material.diffuseColor );',
+        [
+          'reflectedLight.directDiffuse += ( 1.0 - clearcoatDHR ) * irradiance * BRDF_Diffuse_Lambert( material.diffuseColor );',
+          'float sssRim = pow( 1.0 - abs( dot( geometry.normal, geometry.viewDir ) ), 2.2 ) * 0.24;',
+          'float sssBack = saturate( 0.65 - 0.55 * dot( geometry.normal, directLight.direction ) ) + 0.35 * saturate( dot( -directLight.direction, geometry.viewDir ) );',
+          'vec3 sssDirect = directLight.color * sssRim * ( 0.42 + 0.88 * sssBack ) * uTranslucencyTint;',
+          '#ifndef PHYSICALLY_CORRECT_LIGHTS',
+          '  sssDirect *= PI;',
+          '#endif',
+          'reflectedLight.directDiffuse += sssDirect;'
+        ].join('\n')
+      );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <lights_physical_pars_fragment>', physChunk)
+        .replace(
+          '#include <lights_fragment_end>',
+          [
+            '#include <lights_fragment_end>',
+            'float sssAmbientRim = pow( 1.0 - abs( dot( geometry.normal, geometry.viewDir ) ), 2.2 ) * 0.24;',
+            'reflectedLight.indirectDiffuse += sssAmbientRim * uTranslucencyTint * ( reflectedLight.indirectDiffuse * 0.85 + totalEmissiveRadiance * 0.45 );'
+          ].join('\n')
+        );
+    };
+    mat.customProgramCacheKey = function () {
+      return 'cave_sss_translucency_v3';
+    };
+    const baseClone = mat.clone.bind(mat);
+    mat.clone = function () {
+      const cloned = baseClone();
+      applySubsurfaceTranslucencyShader(cloned, tint);
+      return cloned;
+    };
+    return mat;
+  }
+
+  // (C) Soft Silhouette-Fading Volumetric Beam Cone Shader (eliminates raw geometric cone outline!)
+  function applyVolumetricBeamShader(mat) {
+    mat.onBeforeCompile = function (shader) {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nvarying vec3 vBeamNormal;\nvarying vec3 vBeamViewPos;'
+        )
+        .replace(
+          '#include <project_vertex>',
+          '#include <project_vertex>\nvBeamNormal = normalize( normalMatrix * normal );\nvBeamViewPos = -mvPosition.xyz;'
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nvarying vec3 vBeamNormal;\nvarying vec3 vBeamViewPos;'
+        )
+        .replace(
+          '#include <alphamap_fragment>',
+          [
+            '#include <alphamap_fragment>',
+            'float beamGrazingFade = pow( abs( dot( normalize( vBeamNormal ), normalize( vBeamViewPos ) ) ), 2.1 );',
+            'diffuseColor.a *= beamGrazingFade;'
+          ].join('\n')
+        );
+    };
+    mat.customProgramCacheKey = function () {
+      return 'cave_volumetric_beam_v3';
+    };
+    return mat;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 7. Complete Material Library Builder
   // ---------------------------------------------------------------------------
   function createMaterialLibrary() {
-    const baseGround = createCaveGroundTextures();                      // 1024x1024 damp cave soil
-    const baseRock = createCaveRockTextures(1024, 1.5, 1.5, 252, 0.30); // 1024x1024 stratified faulted rock
-    const baseFlagstone = createFlagstoneTextures();                    // 512x512 chiseled flagstone
-    const baseCarvedStone = createCarvedStoneTextures();                // 512x512 masonry & stone lantern
-    const baseDripstone = createDripstoneTextures();                    // 512x512 fluted wet calcite
-    const baseWood = createWoodPlankTextures();                         // 512x512 weathered cedar
-    const baseWoodEnd = createWoodEndGrainTextures();                   // 256x256 concentric log rings
-    const baseRope = createHempRopeTextures();                          // 256x256 braided hemp rope
-    const baseWool = createWovenFabricTextures(3);                      // 512x512 thick wool weave
-    const baseTwill = createTwillFabricTextures();                      // 512x512 diagonal twill scarf
-    const baseLeather = createLeatherTextures();                        // 512x512 pebble-grain oiled leather
-    const baseHair = createHairStrandTextures();                        // 512x512 directional hair strands
-    const baseBrass = createAgedBrassTextures();                        // 512x512 forged antique brass
-    const baseWater = createWaterRippleTextures();                      // 512x512 lake water ripples
-    const basePuddle = createPuddleWaterTextures();                     // 512x512 mirror puddle micro-ripples
-    const baseCrystal = createCrystalFacetTextures();                   // 512x512 internal quartz striations
-    const baseFur = createFurTextures();                                // 512x512 directional brushed fur
-    const baseSkin = createOrganicTextures(false);                      // 512x512 soft organic skin
-    const baseSpotted = createOrganicTextures(true);                    // 512x512 spotted amphibian/pellicle
-    const baseGills = createMushroomGillTextures();                     // 512x512 radial mushroom gills
-    const basePumice = createPumiceTextures();                          // 512x512 porous pumice stone
+    const baseGround = createCaveGroundTextures();                     // 1024x1024 damp cave soil
+    const baseRock = createCaveRockTextures(1024, 1.5, 1.5, 66, 0.36); // 1024x1024 matte ochre/brown/gray rock
+    const baseFlagstone = createFlagstoneTextures();                   // 512x512 chiseled flagstone
+    const baseCarvedStone = createCarvedStoneTextures();               // 512x512 mossy stone lantern granite
+    const baseDripstone = createDripstoneTextures();                   // 512x512 satin moist calcite
+    const baseWood = createWoodPlankTextures();                        // 512x512 weathered cedar
+    const baseWoodEnd = createWoodEndGrainTextures();                  // 256x256 concentric log rings
+    const baseRope = createHempRopeTextures();                         // 256x256 braided hemp rope
+    const baseWool = createWovenFabricTextures(3);                     // 512x512 thick wool weave
+    const baseTwill = createTwillFabricTextures();                     // 512x512 diagonal twill scarf
+    const baseLeather = createLeatherTextures();                       // 512x512 pebble-grain oiled leather
+    const baseHair = createHairStrandTextures();                       // 512x512 directional hair strands
+    const baseBrass = createAgedBrassTextures();                       // 512x512 forged antique brass
+    const baseWater = createWaterRippleTextures();                     // 512x512 lake water ripples
+    const basePuddle = createPuddleWaterTextures();                    // 512x512 mirror puddle micro-ripples
+    const baseCrystal = createCrystalFacetTextures();                  // 512x512 internal quartz striations
+    const baseFur = createFurTextures();                               // 512x512 directional brushed fur
+    const baseSkin = createOrganicTextures(false);                     // 512x512 soft organic skin
+    const baseSpotted = createOrganicTextures(true);                   // 512x512 spotted amphibian/pellicle
+    const baseGills = createMushroomGillTextures();                    // 512x512 radial mushroom gills
+    const basePumice = createPumiceTextures();                         // 512x512 porous pumice stone
 
-    const fireflyHaloTex = createFireflyHaloTexture();                  // 128x128 Genji yellow-green halo
-    const fireflyTrailTex = createFireflyTrailTexture();                // 64x128 bioluminescent trail
-    const contactShadowTex = createContactShadowTexture();              // 256x256 radial contact AO
-    const puddleRippleTex = createPuddleRippleRingTexture();            // 128x128 water-drop ring
-    const skyVaultTex = createSkyVaultGradientTexture();                // 64x512 deep cave abyss
+    const fireflyHaloTex = createFireflyHaloTexture();                 // 128x128 Genji yellow-green halo
+    const fireflyTrailTex = createFireflyTrailTexture();               // 64x128 bioluminescent trail
+    const lanternBeamTex = createLanternBeamTexture();                 // 64x256 longitudinal beam falloff
+    const contactShadowTex = createContactShadowTexture();             // 256x256 radial contact AO
+    const puddleRippleTex = createPuddleRippleRingTexture();           // 128x128 water-drop ring
+    const skyVaultTex = createSkyVaultGradientTexture();               // 64x512 deep cave abyss
 
     const texSets = {
       caveGround: baseGround,
@@ -1428,6 +1603,7 @@
       pumiceStone: basePumice,
       fireflyHalo: fireflyHaloTex,
       fireflyTrail: fireflyTrailTex,
+      lanternBeam: lanternBeamTex,
       contactShadow: contactShadowTex,
       puddleRipple: puddleRippleTex,
       skyVault: skyVaultTex
@@ -1443,8 +1619,8 @@
         normalScale: new THREE.Vector2(nScale, nScale),
         roughnessMap: set.roughnessMap,
         roughness: 1.0,
-        metalness: 0.03,
-        envMapIntensity: 0.25
+        metalness: 0.0,
+        envMapIntensity: 0.18
       }, cleanOpts));
     };
 
@@ -1458,98 +1634,100 @@
         normalScale: new THREE.Vector2(nScale, nScale),
         roughnessMap: set.roughnessMap,
         roughness: 0.16,
-        metalness: 0.05,
+        metalness: 0.04,
         clearcoat: 0.88,
         clearcoatRoughness: 0.10,
-        envMapIntensity: 1.25
+        envMapIntensity: 1.15
       }, cleanOpts));
     };
 
     const materials = {
       caveGround: makeStd(baseGround, {
         vertexColors: true,
-        normalScaleVec: 1.35,
+        normalScaleVec: 1.15,
         roughness: 1.0,
-        metalness: 0.02,
-        envMapIntensity: 0.16
+        metalness: 0.0,
+        envMapIntensity: 0.08
       }),
       caveRock: makeStd(baseRock, {
-        normalScaleVec: 1.45,
+        vertexColors: true,
+        normalScaleVec: 0.92,
         roughness: 1.0,
-        metalness: 0.04,
-        envMapIntensity: 0.22
+        metalness: 0.0,
+        envMapIntensity: 0.045
       }),
       caveCeiling: makeStd(baseRock, {
         vertexColors: true,
-        normalScaleVec: 1.50,
+        normalScaleVec: 0.95,
         roughness: 1.0,
-        metalness: 0.04,
-        envMapIntensity: 0.15
+        metalness: 0.0,
+        envMapIntensity: 0.035
       }),
       flagstone: makeStd(baseFlagstone, {
-        normalScaleVec: 1.15,
+        normalScaleVec: 1.05,
         roughness: 1.0,
-        metalness: 0.03,
-        envMapIntensity: 0.18
+        metalness: 0.0,
+        envMapIntensity: 0.10
       }),
       bridgeStone: makeStd(baseCarvedStone, {
-        normalScaleVec: 1.20,
-        roughness: 0.92,
-        metalness: 0.05,
-        envMapIntensity: 0.24
+        vertexColors: true,
+        normalScaleVec: 1.05,
+        roughness: 0.94,
+        metalness: 0.0,
+        envMapIntensity: 0.08
       }),
       wetDripstone: makePhys(baseDripstone, {
-        color: oklchToThreeColor(0.36, 0.05, 72),
-        normalScaleVec: 1.25,
-        roughness: 0.22,
-        metalness: 0.04,
-        clearcoat: 0.82,
-        clearcoatRoughness: 0.14,
-        envMapIntensity: 0.75
+        color: oklchToThreeColor(0.38, 0.052, 72),
+        normalScaleVec: 0.95,
+        roughness: 0.56,
+        metalness: 0.0,
+        clearcoat: 0.22,
+        clearcoatRoughness: 0.42,
+        envMapIntensity: 0.16
       }),
       creviceVoid: makeStd(baseRock, {
-        color: oklchToThreeColor(0.035, 0.015, 254),
-        normalScaleVec: 0.6,
+        color: oklchToThreeColor(0.035, 0.015, 65),
+        normalScaleVec: 0.5,
         roughness: 0.98,
         metalness: 0.0,
-        envMapIntensity: 0.02
+        envMapIntensity: 0.01
       }),
       raftWood: makeStd(baseWood, {
-        normalScaleVec: 1.15,
+        normalScaleVec: 1.05,
         roughness: 0.88,
-        metalness: 0.02,
-        envMapIntensity: 0.22
-      }),
-      woodEndGrain: makeStd(baseWoodEnd, {
-        normalScaleVec: 1.10,
-        roughness: 0.90,
-        metalness: 0.02,
-        envMapIntensity: 0.18
-      }),
-      ropeHemp: makeStd(baseRope, {
-        normalScaleVec: 1.30,
-        roughness: 0.95,
-        metalness: 0.01,
+        metalness: 0.0,
         envMapIntensity: 0.14
       }),
+      woodEndGrain: makeStd(baseWoodEnd, {
+        normalScaleVec: 1.00,
+        roughness: 0.90,
+        metalness: 0.0,
+        envMapIntensity: 0.12
+      }),
+      ropeHemp: makeStd(baseRope, {
+        normalScaleVec: 1.20,
+        roughness: 0.95,
+        metalness: 0.0,
+        envMapIntensity: 0.10
+      }),
       lakeWater: makePhys(baseWater, {
-        normalScaleVec: 0.65,
+        normalScaleVec: 0.60,
         roughness: 0.08,
-        metalness: 0.16,
+        metalness: 0.12,
         clearcoat: 0.96,
         clearcoatRoughness: 0.06,
-        envMapIntensity: 1.55,
+        envMapIntensity: 1.45,
         transparent: true,
         opacity: 0.91
       }),
       puddleWater: makePhys(basePuddle, {
-        color: oklchToThreeColor(0.10, 0.04, 235),
-        normalScaleVec: 0.35,
+        color: oklchToThreeColor(0.09, 0.035, 175),
+        normalScaleVec: 0.32,
         roughness: 0.04,
-        metalness: 0.12,
+        metalness: 0.10,
         clearcoat: 1.0,
         clearcoatRoughness: 0.03,
-        envMapIntensity: 1.75,
+        envMapIntensity: 1.65,
         transparent: true,
         opacity: 0.88,
         polygonOffset: true,
@@ -1560,307 +1738,322 @@
         normalScaleVec: 0.85,
         roughness: 0.24,
         metalness: 0.92,
-        envMapIntensity: 1.50
+        envMapIntensity: 1.45
       }),
       lanternGlass: makePhys(baseCrystal, {
-        color: oklchToThreeColor(0.88, 0.03, 195),
-        normalScaleVec: 0.25,
+        color: oklchToThreeColor(0.88, 0.04, 138),
+        normalScaleVec: 0.22,
         transparent: true,
-        opacity: 0.40,
+        opacity: 0.38,
         roughness: 0.07,
-        metalness: 0.06,
+        metalness: 0.04,
         clearcoat: 1.0,
         clearcoatRoughness: 0.05,
-        envMapIntensity: 1.55,
+        envMapIntensity: 1.45,
         depthWrite: false
       }),
-      backpackCloth: makeStd(baseWool, {
-        color: oklchToThreeColor(0.58, 0.135, 52),
-        normalScaleVec: 0.95,
+      backpackCloth: applySoftClothWrapShader(makeStd(baseWool, {
+        color: oklchToThreeColor(0.64, 0.140, 56),
+        normalScaleVec: 0.92,
         roughness: 0.88,
-        metalness: 0.01,
-        emissive: oklchToThreeColor(0.42, 0.12, 65),
+        metalness: 0.0,
+        emissive: oklchToThreeColor(0.42, 0.12, 72),
         emissiveIntensity: 0.06,
-        envMapIntensity: 0.22
-      }),
-      explorerCloak: makeStd(baseWool, {
-        color: oklchToThreeColor(0.44, 0.115, 240),
+        envMapIntensity: 0.18
+      })),
+      explorerCloak: applySoftClothWrapShader(makeStd(baseWool, {
+        color: oklchToThreeColor(0.53, 0.128, 242),
+        normalScaleVec: 1.00,
+        roughness: 0.92,
+        metalness: 0.0,
+        envMapIntensity: 0.16
+      })),
+      explorerScarf: applySoftClothWrapShader(makeStd(baseTwill, {
+        color: oklchToThreeColor(0.63, 0.175, 30),
         normalScaleVec: 1.05,
-        roughness: 0.90,
-        metalness: 0.01,
-        envMapIntensity: 0.20
-      }),
-      explorerScarf: makeStd(baseTwill, {
-        color: oklchToThreeColor(0.56, 0.165, 28),
-        normalScaleVec: 1.10,
-        roughness: 0.85,
-        metalness: 0.01,
-        envMapIntensity: 0.22
-      }),
-      explorerTunic: makeStd(baseWool, {
-        color: oklchToThreeColor(0.76, 0.065, 78),
-        normalScaleVec: 0.75,
-        roughness: 0.86,
-        metalness: 0.01,
-        envMapIntensity: 0.20
-      }),
-      explorerPants: makeStd(baseWool, {
-        color: oklchToThreeColor(0.46, 0.065, 92),
-        normalScaleVec: 0.85,
-        roughness: 0.84,
-        metalness: 0.01,
-        envMapIntensity: 0.20
-      }),
-      explorerHat: makeStd(baseWool, {
-        color: oklchToThreeColor(0.68, 0.145, 75),
-        normalScaleVec: 0.80,
-        roughness: 0.78,
-        metalness: 0.02,
-        envMapIntensity: 0.24
-      }),
+        roughness: 0.88,
+        metalness: 0.0,
+        envMapIntensity: 0.18
+      })),
+      explorerTunic: applySoftClothWrapShader(makeStd(baseWool, {
+        color: oklchToThreeColor(0.83, 0.068, 80),
+        normalScaleVec: 0.72,
+        roughness: 0.88,
+        metalness: 0.0,
+        envMapIntensity: 0.16
+      })),
+      explorerPants: applySoftClothWrapShader(makeStd(baseWool, {
+        color: oklchToThreeColor(0.52, 0.072, 88),
+        normalScaleVec: 0.82,
+        roughness: 0.88,
+        metalness: 0.0,
+        envMapIntensity: 0.16
+      })),
+      explorerHat: applySoftClothWrapShader(makeStd(baseWool, {
+        color: oklchToThreeColor(0.75, 0.155, 78),
+        normalScaleVec: 0.78,
+        roughness: 0.88,
+        metalness: 0.0,
+        envMapIntensity: 0.18
+      })),
       explorerLeather: makeStd(baseLeather, {
-        color: oklchToThreeColor(0.32, 0.075, 46),
-        normalScaleVec: 0.90,
+        color: oklchToThreeColor(0.35, 0.078, 48),
+        normalScaleVec: 0.88,
         roughness: 0.36,
-        metalness: 0.04,
-        envMapIntensity: 0.85
+        metalness: 0.03,
+        envMapIntensity: 0.72
       }),
       darkSole: makeStd(baseLeather, {
-        color: oklchToThreeColor(0.16, 0.03, 45),
+        color: oklchToThreeColor(0.17, 0.032, 46),
         normalScaleVec: 0.80,
-        roughness: 0.62,
-        metalness: 0.02,
-        envMapIntensity: 0.30
+        roughness: 0.64,
+        metalness: 0.01,
+        envMapIntensity: 0.24
       }),
       explorerHair: makeStd(baseHair, {
-        color: oklchToThreeColor(0.28, 0.065, 48),
-        normalScaleVec: 1.05,
-        roughness: 0.54,
-        metalness: 0.03,
-        envMapIntensity: 0.45
+        color: oklchToThreeColor(0.39, 0.088, 50),
+        normalScaleVec: 0.98,
+        roughness: 0.52,
+        metalness: 0.02,
+        envMapIntensity: 0.38
       }),
       explorerSkin: makeStd(baseSkin, {
-        color: oklchToThreeColor(0.80, 0.072, 56),
-        normalScaleVec: 0.35,
+        color: oklchToThreeColor(0.81, 0.072, 58),
+        normalScaleVec: 0.32,
         roughness: 0.58,
-        metalness: 0.01,
-        envMapIntensity: 0.28
+        metalness: 0.0,
+        envMapIntensity: 0.22
       }),
       explorerBlush: makeStd(baseSkin, {
         color: oklchToThreeColor(0.70, 0.13, 22),
         normalScaleVec: 0.20,
         roughness: 0.62,
-        metalness: 0.01,
-        envMapIntensity: 0.22
+        metalness: 0.0,
+        envMapIntensity: 0.18
       }),
       eyeDark: makePhys(baseCrystal, {
         color: oklchToThreeColor(0.13, 0.025, 250),
         normalScaleVec: 0.08,
         roughness: 0.08,
-        metalness: 0.05,
+        metalness: 0.04,
         clearcoat: 1.0,
         clearcoatRoughness: 0.04,
-        envMapIntensity: 1.45
+        envMapIntensity: 1.35
       }),
       eyeCatchlight: new THREE.MeshBasicMaterial({
         color: 0xffffff,
         fog: true
       }),
-      gemAmber: makePhys(baseCrystal, {
-        color: oklchToThreeColor(0.76, 0.165, 78),
-        emissive: oklchToThreeColor(0.62, 0.16, 76),
-        emissiveIntensity: 0.22,
-        normalScaleVec: 0.65,
-        roughness: 0.08,
-        metalness: 0.06,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.04,
-        transparent: true,
-        opacity: 0.82,
-        envMapIntensity: 1.55
-      }),
-      gemEmerald: makePhys(baseCrystal, {
-        color: oklchToThreeColor(0.72, 0.165, 154),
-        emissive: oklchToThreeColor(0.58, 0.16, 152),
-        emissiveIntensity: 0.22,
-        normalScaleVec: 0.65,
-        roughness: 0.08,
-        metalness: 0.06,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.04,
-        transparent: true,
-        opacity: 0.82,
-        envMapIntensity: 1.55
-      }),
-      gemSapphire: makePhys(baseCrystal, {
-        color: oklchToThreeColor(0.68, 0.165, 248),
-        emissive: oklchToThreeColor(0.54, 0.16, 246),
-        emissiveIntensity: 0.24,
-        normalScaleVec: 0.65,
-        roughness: 0.08,
-        metalness: 0.06,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.04,
-        transparent: true,
-        opacity: 0.82,
-        envMapIntensity: 1.55
-      }),
-      gemRose: makePhys(baseCrystal, {
-        color: oklchToThreeColor(0.74, 0.155, 348),
-        emissive: oklchToThreeColor(0.60, 0.15, 346),
-        emissiveIntensity: 0.22,
-        normalScaleVec: 0.65,
-        roughness: 0.08,
-        metalness: 0.06,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.04,
-        transparent: true,
-        opacity: 0.82,
-        envMapIntensity: 1.55
-      }),
-      gateCrystalBase: makePhys(baseCrystal, {
-        color: oklchToThreeColor(0.68, 0.125, 205),
-        emissive: oklchToThreeColor(0.38, 0.10, 210),
-        emissiveIntensity: 0.16,
-        normalScaleVec: 0.70,
+      gemAmber: applySubsurfaceTranslucencyShader(makePhys(baseCrystal, {
+        color: oklchToThreeColor(0.76, 0.165, 82),
+        emissive: oklchToThreeColor(0.62, 0.16, 80),
+        emissiveIntensity: 0.20,
+        normalScaleVec: 0.62,
         roughness: 0.09,
-        metalness: 0.08,
+        metalness: 0.04,
         clearcoat: 1.0,
         clearcoatRoughness: 0.05,
         transparent: true,
         opacity: 0.82,
-        envMapIntensity: 1.55
-      }),
+        envMapIntensity: 1.25
+      }), oklchToThreeColor(0.88, 0.18, 84)),
+      gemEmerald: applySubsurfaceTranslucencyShader(makePhys(baseCrystal, {
+        color: oklchToThreeColor(0.72, 0.165, 148),
+        emissive: oklchToThreeColor(0.58, 0.16, 146),
+        emissiveIntensity: 0.20,
+        normalScaleVec: 0.62,
+        roughness: 0.09,
+        metalness: 0.04,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        transparent: true,
+        opacity: 0.82,
+        envMapIntensity: 1.25
+      }), oklchToThreeColor(0.84, 0.19, 146)),
+      gemSapphire: applySubsurfaceTranslucencyShader(makePhys(baseCrystal, {
+        color: oklchToThreeColor(0.68, 0.165, 246),
+        emissive: oklchToThreeColor(0.54, 0.16, 244),
+        emissiveIntensity: 0.22,
+        normalScaleVec: 0.62,
+        roughness: 0.09,
+        metalness: 0.04,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        transparent: true,
+        opacity: 0.82,
+        envMapIntensity: 1.25
+      }), oklchToThreeColor(0.80, 0.17, 238)),
+      gemRose: applySubsurfaceTranslucencyShader(makePhys(baseCrystal, {
+        color: oklchToThreeColor(0.74, 0.155, 348),
+        emissive: oklchToThreeColor(0.60, 0.15, 346),
+        emissiveIntensity: 0.20,
+        normalScaleVec: 0.62,
+        roughness: 0.09,
+        metalness: 0.04,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        transparent: true,
+        opacity: 0.82,
+        envMapIntensity: 1.25
+      }), oklchToThreeColor(0.86, 0.16, 350)),
+      gateCrystalBase: applySubsurfaceTranslucencyShader(makePhys(baseCrystal, {
+        color: oklchToThreeColor(0.64, 0.115, 146),
+        emissive: oklchToThreeColor(0.34, 0.10, 144),
+        emissiveIntensity: 0.14,
+        normalScaleVec: 0.65,
+        roughness: 0.10,
+        metalness: 0.04,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.05,
+        transparent: true,
+        opacity: 0.82,
+        envMapIntensity: 0.85
+      }), oklchToThreeColor(0.80, 0.16, 142)),
       crystalInnerCore: makeStd(baseCrystal, {
-        color: oklchToThreeColor(0.88, 0.14, 198),
-        emissive: oklchToThreeColor(0.82, 0.16, 198),
-        emissiveIntensity: 0.95,
-        normalScaleVec: 0.4,
-        roughness: 0.18,
-        metalness: 0.10
+        color: oklchToThreeColor(0.84, 0.15, 144),
+        emissive: oklchToThreeColor(0.78, 0.16, 144),
+        emissiveIntensity: 0.62,
+        normalScaleVec: 0.38,
+        roughness: 0.22,
+        metalness: 0.04,
+        envMapIntensity: 0.35
       }),
       distantCrystalSpire: makePhys(baseCrystal, {
-        color: oklchToThreeColor(0.28, 0.085, 224),
-        emissive: oklchToThreeColor(0.24, 0.095, 212),
-        emissiveIntensity: 0.34,
-        normalScaleVec: 0.60,
-        roughness: 0.14,
-        clearcoat: 0.95,
+        color: oklchToThreeColor(0.30, 0.085, 152),
+        emissive: oklchToThreeColor(0.26, 0.095, 146),
+        emissiveIntensity: 0.32,
+        normalScaleVec: 0.55,
+        roughness: 0.16,
+        metalness: 0.02,
+        clearcoat: 0.85,
         transparent: true,
         opacity: 0.88,
-        envMapIntensity: 1.15
+        envMapIntensity: 0.75
       }),
-      stoneLanternEmber: makeStd(baseCrystal, {
-        color: oklchToThreeColor(0.84, 0.16, 78),
-        emissive: oklchToThreeColor(0.82, 0.17, 76),
-        emissiveIntensity: 1.15,
-        roughness: 0.20
+      stoneLanternEmber: new THREE.MeshStandardMaterial({
+        map: null,
+        normalMap: baseCrystal.normalMap,
+        normalScale: new THREE.Vector2(0.32, 0.32),
+        roughnessMap: baseCrystal.roughnessMap,
+        color: oklchToThreeColor(0.80, 0.19, 120),
+        emissive: oklchToThreeColor(0.76, 0.20, 120),
+        emissiveIntensity: 0.65,
+        roughness: 0.45,
+        metalness: 0.0,
+        envMapIntensity: 0.12
       }),
-      stoneLanternJadeEmber: makeStd(baseCrystal, {
-        color: oklchToThreeColor(0.78, 0.17, 162),
-        emissive: oklchToThreeColor(0.76, 0.18, 160),
-        emissiveIntensity: 1.05,
-        roughness: 0.20
+      stoneLanternJadeEmber: new THREE.MeshStandardMaterial({
+        map: null,
+        normalMap: baseCrystal.normalMap,
+        normalScale: new THREE.Vector2(0.32, 0.32),
+        roughnessMap: baseCrystal.roughnessMap,
+        color: oklchToThreeColor(0.78, 0.20, 132),
+        emissive: oklchToThreeColor(0.74, 0.21, 132),
+        emissiveIntensity: 0.62,
+        roughness: 0.45,
+        metalness: 0.0,
+        envMapIntensity: 0.12
       }),
       mushroomCapRed: makeStd(baseSpotted, {
         color: oklchToThreeColor(0.58, 0.165, 28),
         normalScaleVec: 0.75,
         roughness: 0.48,
-        metalness: 0.02,
-        envMapIntensity: 0.35
+        metalness: 0.0,
+        envMapIntensity: 0.28
       }),
       mushroomGillsCream: makeStd(baseGills, {
         color: oklchToThreeColor(0.80, 0.055, 80),
         normalScaleVec: 1.15,
         roughness: 0.78,
-        metalness: 0.01,
-        envMapIntensity: 0.18
+        metalness: 0.0,
+        envMapIntensity: 0.14
       }),
-      nightMushroomCapTop: makePhys(baseSpotted, {
-        color: oklchToThreeColor(0.28, 0.085, 216),
-        emissive: oklchToThreeColor(0.26, 0.095, 198),
-        emissiveIntensity: 0.22,
-        normalScaleVec: 0.70,
-        roughness: 0.32,
-        clearcoat: 0.65,
-        clearcoatRoughness: 0.20,
-        envMapIntensity: 0.55
-      }),
+      nightMushroomCapTop: applySubsurfaceTranslucencyShader(makePhys(baseSpotted, {
+        color: oklchToThreeColor(0.29, 0.085, 162),
+        emissive: oklchToThreeColor(0.25, 0.095, 156),
+        emissiveIntensity: 0.20,
+        normalScaleVec: 0.68,
+        roughness: 0.36,
+        metalness: 0.0,
+        clearcoat: 0.48,
+        clearcoatRoughness: 0.24,
+        envMapIntensity: 0.36
+      }), oklchToThreeColor(0.74, 0.17, 152)),
       nightMushroomBiolum: makeStd(baseGills, {
-        color: oklchToThreeColor(0.70, 0.155, 186),
-        emissive: oklchToThreeColor(0.68, 0.165, 184),
-        emissiveIntensity: 0.78,
-        normalScaleVec: 1.15,
-        roughness: 0.46,
-        metalness: 0.02,
-        envMapIntensity: 0.30
+        color: oklchToThreeColor(0.70, 0.155, 154),
+        emissive: oklchToThreeColor(0.66, 0.165, 152),
+        emissiveIntensity: 0.58,
+        normalScaleVec: 1.12,
+        roughness: 0.48,
+        metalness: 0.0,
+        envMapIntensity: 0.20
       }),
       glowMoss: makeStd(baseFur, {
-        color: oklchToThreeColor(0.52, 0.135, 146),
-        emissive: oklchToThreeColor(0.46, 0.135, 144),
-        emissiveIntensity: 0.26,
-        normalScaleVec: 1.15,
+        color: oklchToThreeColor(0.52, 0.135, 142),
+        emissive: oklchToThreeColor(0.45, 0.135, 138),
+        emissiveIntensity: 0.24,
+        normalScaleVec: 1.12,
         roughness: 0.90,
-        metalness: 0.01,
-        envMapIntensity: 0.15
+        metalness: 0.0,
+        envMapIntensity: 0.12
       }),
       creatureMole: makeStd(baseFur, {
         color: oklchToThreeColor(0.46, 0.075, 52),
         normalScaleVec: 1.10,
         roughness: 0.91,
-        metalness: 0.01,
-        envMapIntensity: 0.18
+        metalness: 0.0,
+        envMapIntensity: 0.16
       }),
       creatureCreamFur: makeStd(baseFur, {
         color: oklchToThreeColor(0.78, 0.055, 76),
         normalScaleVec: 0.85,
         roughness: 0.90,
-        metalness: 0.01,
-        envMapIntensity: 0.18
+        metalness: 0.0,
+        envMapIntensity: 0.16
       }),
-      creatureRabbitLizard: makeStd(baseSkin, {
+      creatureRabbitLizard: applySubsurfaceTranslucencyShader(makeStd(baseSkin, {
         color: oklchToThreeColor(0.70, 0.125, 128),
         normalScaleVec: 0.75,
         roughness: 0.54,
-        metalness: 0.02,
-        envMapIntensity: 0.36
-      }),
+        metalness: 0.0,
+        envMapIntensity: 0.28
+      }), oklchToThreeColor(0.84, 0.17, 122)),
       creatureFrog: makePhys(baseSpotted, {
-        color: oklchToThreeColor(0.62, 0.15, 142),
+        color: oklchToThreeColor(0.62, 0.15, 140),
         normalScaleVec: 0.70,
-        roughness: 0.18,
-        metalness: 0.03,
-        clearcoat: 0.78,
-        clearcoatRoughness: 0.12,
-        envMapIntensity: 0.95
+        roughness: 0.22,
+        metalness: 0.0,
+        clearcoat: 0.68,
+        clearcoatRoughness: 0.16,
+        envMapIntensity: 0.75
       }),
       pumiceRing: makeStd(basePumice, {
         color: oklchToThreeColor(0.56, 0.042, 74),
-        normalScaleVec: 1.40,
+        normalScaleVec: 1.35,
         roughness: 0.92,
-        metalness: 0.02,
-        envMapIntensity: 0.16
+        metalness: 0.0,
+        envMapIntensity: 0.12
       }),
       creatureOtter: makeStd(baseFur, {
         color: oklchToThreeColor(0.52, 0.095, 60),
         normalScaleVec: 1.05,
         roughness: 0.88,
-        metalness: 0.02,
-        envMapIntensity: 0.22
+        metalness: 0.0,
+        envMapIntensity: 0.18
       }),
       creatureRockBear: makeStd(baseFur, {
         color: oklchToThreeColor(0.60, 0.098, 76),
         normalScaleVec: 1.15,
         roughness: 0.92,
-        metalness: 0.02,
-        envMapIntensity: 0.18
+        metalness: 0.0,
+        envMapIntensity: 0.16
       }),
       creatureOwlSquirrel: makeStd(baseFur, {
         color: oklchToThreeColor(0.60, 0.105, 294),
         normalScaleVec: 1.05,
         roughness: 0.89,
-        metalness: 0.01,
-        envMapIntensity: 0.20
+        metalness: 0.0,
+        envMapIntensity: 0.18
       }),
       fireflyCore: new THREE.MeshBasicMaterial({
         color: 0xffffff,
@@ -1892,9 +2085,9 @@
       fireflyGlow: makeStd(baseCrystal, {
         color: oklchToThreeColor(0.84, 0.20, 128),
         emissive: oklchToThreeColor(0.82, 0.21, 128),
-        emissiveIntensity: 1.05,
-        roughness: 0.25,
-        metalness: 0.02
+        emissiveIntensity: 0.85,
+        roughness: 0.28,
+        metalness: 0.0
       }),
       fireflyWing: makePhys(baseCrystal, {
         color: oklchToThreeColor(0.88, 0.08, 122),
@@ -1906,38 +2099,40 @@
         depthWrite: false
       }),
       crackGlow: makeStd(baseCrystal, {
-        color: oklchToThreeColor(0.84, 0.18, 112),
-        emissive: oklchToThreeColor(0.80, 0.19, 110),
-        emissiveIntensity: 1.05,
-        roughness: 0.28
+        color: oklchToThreeColor(0.84, 0.19, 122),
+        emissive: oklchToThreeColor(0.78, 0.20, 122),
+        emissiveIntensity: 0.78,
+        roughness: 0.34,
+        metalness: 0.0
       }),
       shadowSilhouette: makeStd(baseRock, {
-        color: oklchToThreeColor(0.032, 0.016, 255),
+        color: oklchToThreeColor(0.032, 0.014, 68),
         normalScaleVec: 0.25,
         roughness: 0.96,
         metalness: 0.0,
-        envMapIntensity: 0.04,
+        envMapIntensity: 0.02,
         transparent: true,
         opacity: 0.90
       }),
-      lanternBeamCone: new THREE.MeshBasicMaterial({
-        map: contactShadowTex,
-        color: oklchToHex(0.84, 0.15, 80),
+      lanternBeamCone: applyVolumetricBeamShader(new THREE.MeshBasicMaterial({
+        map: lanternBeamTex,
+        color: oklchToHex(0.84, 0.16, 98),
         transparent: true,
-        opacity: 0.15,
+        opacity: 0.13,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide
-      }),
+        side: THREE.DoubleSide,
+        fog: true
+      })),
       puddleReflectGlow: new THREE.MeshBasicMaterial({
         map: fireflyHaloTex,
         color: 0xffffff,
         transparent: true,
-        opacity: 0.52,
+        opacity: 0.50,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         fog: true,
-        toneMapped: false,
+        toneMapped: true,
         polygonOffset: true,
         polygonOffsetFactor: -3,
         polygonOffsetUnits: -3
@@ -1946,7 +2141,7 @@
         map: puddleRippleTex,
         color: 0xffffff,
         transparent: true,
-        opacity: 0.45,
+        opacity: 0.44,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         fog: true,
@@ -1956,9 +2151,9 @@
       }),
       puddleWetRim: new THREE.MeshBasicMaterial({
         map: contactShadowTex,
-        color: oklchToHex(0.03, 0.015, 250),
+        color: oklchToHex(0.028, 0.012, 70),
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.74,
         depthWrite: false,
         polygonOffset: true,
         polygonOffsetFactor: -2,
@@ -1968,7 +2163,7 @@
         map: contactShadowTex,
         transparent: true,
         depthWrite: false,
-        opacity: 0.88,
+        opacity: 0.90,
         polygonOffset: true,
         polygonOffsetFactor: -3,
         polygonOffsetUnits: -3
@@ -1993,6 +2188,7 @@
     RoundedBoxGeometry,
     createMaterialLibrary,
     createContactShadowTexture,
-    createFireflyHaloTexture
+    createFireflyHaloTexture,
+    createLanternBeamTexture
   };
 })(window);
