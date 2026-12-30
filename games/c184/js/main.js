@@ -1,14 +1,14 @@
 /* global THREE, CaveTextures, FireflySimulation, CaveAudio, CaveWorld */
 /**
  * js/main.js
- * v2 Visual Overhaul — Core True-3D Engine, High-Dynamic-Range Cavern Lighting, Real-Time Lantern
- * Drop Shadows, Puddle Light Reflections, Full Character Kinematics, FSM & Verification Suite
+ * v3 Visual Overhaul — High-Dynamic-Range Cavern Lighting, 7-Light Midground Spatial Guide Pool,
+ * 3/4 Protagonist Lantern Framing & Bounce Rim, Unified Bioluminescent Color Harmony & 100% FSM Verification
  */
 (function (global) {
   'use strict';
 
   // Calibrated 6-tier inverse-square (decay = 2.0) lantern progression (max 36 fireflies)
-  // Gameplay reveal radii (`minFireflies`, `radius`) remain 100% identical to v1!
+  // Gameplay reveal radii (`minFireflies`, `radius`) remain 100% identical!
   const LANTERN_TIERS = [
     { minFireflies: 2,  radius: 1.8, lightDist: 10.5, intensity: 7.6 },
     { minFireflies: 8,  radius: 2.8, lightDist: 14.0, intensity: 10.0 },
@@ -119,13 +119,14 @@
     { id: 5, stage: 3, trait: 'LIGHT_SHY',   x: -2.8, z: -82.4 }
   ];
 
+  // Unified v3 Light-Color Family: SOLAR = 94 (warm golden-chartreuse), MOON = 148 (forest emerald-jade)
   const GATE_META = [
-    { x: -1.7, z: -18.2, hue: 78 },
-    { x: 2.3,  z: -18.2, hue: 196 },
-    { x: -2.4, z: -56.5, hue: 78 },
-    { x: 2.4,  z: -56.5, hue: 196 },
-    { x: -1.6, z: -86.0, hue: 78 },
-    { x: -3.9, z: -86.0, hue: 196 }
+    { x: -1.7, z: -18.2, hue: 94 },
+    { x: 2.3,  z: -18.2, hue: 148 },
+    { x: -2.4, z: -56.5, hue: 94 },
+    { x: 2.4,  z: -56.5, hue: 148 },
+    { x: -1.6, z: -86.0, hue: 94 },
+    { x: -3.9, z: -86.0, hue: 148 }
   ];
 
   function applyCrackTapInput(state, tapX, tapZ) {
@@ -536,17 +537,19 @@
 
   global.__verifyInteractiveStates = verifyInteractiveStates;
 
-  // Compute exact walking surface elevation combining `CaveWorld.getFloorHeight` + raised bridge spans
+  // Compute exact walking surface elevation combining `CaveWorld.getFloorHeight` + raised flagstones & bridge spans
   function computeWalkSurfaceY(state, world, x, z) {
-    const isPavedBand = (z > -26.2 || z < -66.0) && !(z < -18.4 && z > -24.1 && x < 2.0) && !(z < -86.2 && z > -95.2);
-    let y = CaveWorld.getFloorHeight(x, z) + (isPavedBand ? 0.028 : 0.0);
-    // Stage 1 Stone Bridge arch top surface
+    const isPavedBand =
+      (z > -26.2 || z < -66.0) &&
+      !(z < -18.4 && z > -24.1 && x < 2.0) &&
+      !(z < -86.2 && z > -95.2) &&
+      Math.abs(x) < 4.2;
+    let y = CaveWorld.getFloorHeight(x, z) + (isPavedBand ? 0.040 : 0.0);
     if (z < -18.3 && z > -24.2 && x >= -2.25 && x <= 0.75 && state.routes.stage1StoneBridgeOpen) {
       const bridgeT = Math.max(0, Math.min(1, (z + 18.3) / -5.9));
       const bridgeSurface = world.gimmicks.g1StoneBridge.group.position.y + 0.17 + Math.sin(bridgeT * Math.PI) * 0.06;
       y = Math.max(y, bridgeSurface);
     }
-    // Stage 3 Grand Chasm 3-Way Bridges
     if (z < -86.1 && z > -95.2) {
       const archT = Math.max(0, Math.min(1, (z + 86.1) / -9.1));
       let bridgeSurface = -99;
@@ -586,10 +589,10 @@
     }
 
     const scene = new THREE.Scene();
-    // Deep blue-black true cavern darks (L = 0.042 < 0.05) + gentle 0.019 FogExp2 preserving distant cathedral silhouettes
-    const fogHex = CaveTextures.oklchToHex(0.042, 0.022, 254);
+    // Preserve true deep cave abyss (OKLCH L = 0.045 < 0.05) while gentle 0.0145 FogExp2 keeps 15..30m midground readable!
+    const fogHex = CaveTextures.oklchToHex(0.045, 0.020, 240);
     scene.background = new THREE.Color(fogHex);
-    scene.fog = new THREE.FogExp2(fogHex, 0.019);
+    scene.fog = new THREE.FogExp2(fogHex, 0.0145);
 
     const pmremGen = new THREE.PMREMGenerator(renderer);
     if (pmremGen.compileEquirectangularShader) pmremGen.compileEquirectangularShader();
@@ -598,17 +601,18 @@
     scene.environment = envRT.texture;
 
     const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.12, 165);
-    camera.position.set(0, 4.4, 12.8);
+    camera.position.set(0.36, 4.18, 12.7);
 
-    // Restrained ambient & cool rock-shadow rim light so unlit cave crevices plunge into true darkness (L < 0.05)
+    // Calibrated Cavern Ambient Scatter (emerald-moss ceiling scatter + warm ochre earth bounce, intensity 0.135)
     const hemiLight = new THREE.HemisphereLight(
-      CaveTextures.oklchToHex(0.30, 0.05, 244),
-      CaveTextures.oklchToHex(0.10, 0.03, 65),
-      0.075
+      CaveTextures.oklchToHex(0.32, 0.045, 165),
+      CaveTextures.oklchToHex(0.14, 0.035, 68),
+      0.135
     );
     scene.add(hemiLight);
 
-    const dirLight = new THREE.DirectionalLight(CaveTextures.oklchToHex(0.56, 0.055, 246), 0.13);
+    // Subtle chartreuse-gray top rim light (0.08 — eliminates icy silver-blue grazing glare on cave rock walls!)
+    const dirLight = new THREE.DirectionalLight(CaveTextures.oklchToHex(0.46, 0.042, 138), 0.08);
     dirLight.position.set(5.5, 13.0, 9.0);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.set(2048, 2048);
@@ -645,10 +649,9 @@
     const audio = new CaveAudio();
 
     let state = createLogicalState();
-    explorer.root.position.set(state.explorerPos.x, CaveWorld.getFloorHeight(0, 6.4), state.explorerPos.z);
+    explorer.root.position.set(state.explorerPos.x, computeWalkSurfaceY(state, world, 0, 6.4), state.explorerPos.z);
     explorer.rig.rotation.y = Math.PI;
 
-    // Expose safe visual inspection hook for multi-stage debug/camera framing without altering gameplay
     global.__caveDebug = { state, world, explorer, camera, fireflySim, renderer, scene };
 
     const trailHistory = [];
@@ -690,7 +693,6 @@
     let lastAnnouncedTerminal = null;
     let prevBridgeFlags = { b1: false, b2: false, b4: false, b5: false, b6: false };
 
-    // Character expression & pendulum animation state
     let happyExprTimer = 0;
     let waveArmTimer = 0;
     let blinkTimer = 3.6;
@@ -702,6 +704,7 @@
     let prevExplorerX = state.explorerPos.x;
     let prevExplorerZ = state.explorerPos.z;
     let prevYaw = Math.PI;
+    let lightPoolInitialized = false;
 
     function syncPictorialHUD() {
       for (let s = 0; s < 3; s++) {
@@ -734,8 +737,9 @@
       happyExprTimer = 0;
       waveArmTimer = 0;
       pendX = pendZ = pendVelX = pendVelZ = 0;
+      lightPoolInitialized = false;
 
-      const startY = CaveWorld.getFloorHeight(0, 6.4);
+      const startY = computeWalkSurfaceY(state, world, 0, 6.4);
       explorer.root.position.set(0, startY, 6.4);
       explorer.rig.rotation.y = Math.PI;
       prevExplorerX = 0;
@@ -812,7 +816,7 @@
     const activeDrag = {
       active: false,
       pointerId: null,
-      mode: 'NONE', // 'PAD_BEAM' | 'WORLD_BEAM' | 'WORLD_WALK'
+      mode: 'NONE',
       startX: 0,
       startY: 0,
       movedDist: 0,
@@ -1068,7 +1072,7 @@
 
       const puff = 1.0 + (state.totalGems / 12) * 0.34;
       explorer.backpackGroup.scale.set(puff, puff, puff * 1.08);
-      explorer.packMat.emissiveIntensity = 0.12 + (state.totalGems / 12) * 0.62;
+      explorer.packMat.emissiveIntensity = 0.12 + (state.totalGems / 12) * 0.48;
 
       let sumSin = 0;
       let sumCos = 0;
@@ -1079,7 +1083,7 @@
       }
       const avgHue = ((Math.atan2(sumSin, sumCos) * 180) / Math.PI + 360) % 360;
       explorer.backpackLight.color.setHex(CaveTextures.oklchToHex(0.76, 0.155, avgHue));
-      explorer.backpackLight.intensity = 0.35 + (state.totalGems / 12) * 1.85;
+      explorer.backpackLight.intensity = 0.35 + (state.totalGems / 12) * 1.65;
       syncPictorialHUD();
     }
 
@@ -1101,14 +1105,27 @@
     canvas.addEventListener('pointercancel', endCanvasPointer);
 
     // -------------------------------------------------------------------------
-    // Main Real-Time 3D Animation, Kinematics, Lighting & Reflection Loop
+    // Main Real-Time 3D Animation, Kinematics, 7-Light Guide Pool & Reflection Loop
     // -------------------------------------------------------------------------
     const clock = new THREE.Clock();
     const lanternWorldPos = new THREE.Vector3();
     const crackScreenProj = new THREE.Vector3();
+    const qWristWorld = new THREE.Quaternion();
+    const qRigWorld = new THREE.Quaternion();
+    const qPendSwing = new THREE.Quaternion();
+    const ePendSwing = new THREE.Euler();
+
+    const forwardBands = [
+      { x: 0, y: 1.8, z: -1.1, activity: 0.4 },
+      { x: 0, y: 1.8, z: -8.1, activity: 0.4 },
+      { x: 0, y: 1.8, z: -17.1, activity: 0.35 }
+    ];
+    const wayCandidates = [];
+    const selectedWaypoints = [];
+
     const swarmReflectSample = { x: 0, y: 0, z: 0, strength: 0, r: 0.6, g: 0.95, b: 0.45 };
-    const amberRefCol = CaveTextures.oklchToThreeColor(0.84, 0.16, 78);
-    const cyanRefCol = CaveTextures.oklchToThreeColor(0.74, 0.16, 186);
+    const amberRefCol = CaveTextures.oklchToThreeColor(0.84, 0.15, 94);
+    const cyanRefCol = CaveTextures.oklchToThreeColor(0.76, 0.17, 148);
     const wayColTmp = new THREE.Color();
     let walkCycle = 0;
 
@@ -1227,7 +1244,7 @@
       }
       syncPictorialHUD();
 
-      // 3. Explorer Terrain Grounding, Full-Body Kinematics, Scarf, Lantern Pendulum & Expressions
+      // 3. Explorer Terrain Grounding, Full-Body Kinematics, Scarf & Expressions
       const safeDt = Math.max(0.004, dt);
       const speedLin = Math.hypot(state.explorerPos.x - prevExplorerX, state.explorerPos.z - prevExplorerZ) / safeDt;
       let yawDelta = explorer.rig.rotation.y - prevYaw;
@@ -1263,7 +1280,6 @@
           explorer.legPivotR.rotation.x = stride * 0.42;
           explorer.rig.position.y = Math.abs(stride) * 0.048;
 
-          // Independent per-foot contact shadow tracking & lift fade!
           const sinY = Math.sin(explorer.rig.rotation.y);
           const cosY = Math.cos(explorer.rig.rotation.y);
           const fwdL = stride * 0.14;
@@ -1287,23 +1303,23 @@
         }
       }
 
-      // Articulated Left Arm (counter-phase swing / cheerful friend wave / beam balance)
+      // Articulated Left Arm (rig +X = screen LEFT when walking forward)
       if (waveArmTimer > 0) {
         waveArmTimer = Math.max(0, waveArmTimer - dt);
         explorer.leftShoulder.rotation.x += (-2.25 - explorer.leftShoulder.rotation.x) * Math.min(1, dt * 12);
-        explorer.leftShoulder.rotation.z = 0.45 + Math.sin(elapsed * 14.0) * 0.34;
-        explorer.leftElbow.rotation.x = -0.55;
+        explorer.leftShoulder.rotation.z = -0.38 - Math.sin(elapsed * 14.0) * 0.30;
+        explorer.leftElbow.rotation.x = -0.50;
       } else {
         const targetLeftX = state.beamActive
           ? 0.22
           : (isMoving && !state.onRaft ? -Math.sin(walkCycle) * 0.34 : Math.sin(elapsed * 1.8) * 0.04);
-        const targetLeftZ = state.beamActive ? 0.36 : 0.22;
+        const targetLeftZ = state.beamActive ? 0.34 : 0.24;
         explorer.leftShoulder.rotation.x += (targetLeftX - explorer.leftShoulder.rotation.x) * Math.min(1, dt * 10);
         explorer.leftShoulder.rotation.z += (targetLeftZ - explorer.leftShoulder.rotation.z) * Math.min(1, dt * 10);
         explorer.leftElbow.rotation.x += (-0.32 - explorer.leftElbow.rotation.x) * Math.min(1, dt * 10);
       }
 
-      // Swaying Madder-Terracotta Scarf Tails (delayed flutter from walking & turning)
+      // Swaying Madder-Terracotta Scarf Tails
       const moveFactor = Math.min(1.0, speedLin / 4.8);
       explorer.scarfTailL.rotation.x = Math.PI * 0.88 - moveFactor * 0.38 - Math.sin(walkCycle * 1.0 - 0.6) * 0.14 * moveFactor;
       explorer.scarfTailR.rotation.x = Math.PI * 0.90 - moveFactor * 0.34 - Math.sin(walkCycle * 1.0 - 1.2) * 0.14 * moveFactor;
@@ -1311,7 +1327,7 @@
       explorer.scarfTailL.rotation.z = -0.18 + scarfTurn + Math.sin(elapsed * 2.6) * 0.04;
       explorer.scarfTailR.rotation.z = 0.12 + scarfTurn + Math.cos(elapsed * 2.3) * 0.04;
 
-      // Facial Expressions: Natural Blink + Happy Smile + Careful Sneak Near Shy Creatures
+      // Facial Expressions
       if (happyExprTimer > 0) happyExprTimer = Math.max(0, happyExprTimer - dt);
       let nearShy = false;
       for (let c = 0; c < 6; c++) {
@@ -1347,11 +1363,14 @@
       explorer.brows[0].rotation.z = browTilt;
       explorer.brows[1].rotation.z = -browTilt;
 
-      // 4. Right Arm Lantern Pose, Pendulum Gravity Swing & Shadow-Casting Lantern/Beam Lights
+      // 4. Open Right-Hand Lantern Pose, Exact Quaternion Gravity Pendulum, Bounce Rim Light & Volumetric Beam
       const tierSpec = LANTERN_TIERS[state.lanternTierIndex];
       const flicker = 1.0 + Math.sin(elapsed * 7.1) * 0.03 + Math.cos(elapsed * 11.3) * 0.015;
       explorer.lanternLight.distance += (tierSpec.lightDist - explorer.lanternLight.distance) * Math.min(1, dt * 5);
       explorer.lanternLight.intensity += (tierSpec.intensity * flicker - explorer.lanternLight.intensity) * Math.min(1, dt * 6);
+      if (explorer.lanternBounceLight) {
+        explorer.lanternBounceLight.intensity = (2.25 + state.lanternTierIndex * 0.22) * flicker;
+      }
 
       if (state.beamActive) {
         const worldBeamYaw = Math.atan2(state.beamDirX, state.beamDirZ);
@@ -1361,45 +1380,57 @@
         explorer.rig.rotation.y += yawDiff * Math.min(1, dt * 14);
 
         explorer.rightShoulder.rotation.x += (-0.94 - explorer.rightShoulder.rotation.x) * Math.min(1, dt * 11);
+        explorer.rightShoulder.rotation.y += (0.08 - explorer.rightShoulder.rotation.y) * Math.min(1, dt * 11);
+        explorer.rightShoulder.rotation.z += (-0.16 - explorer.rightShoulder.rotation.z) * Math.min(1, dt * 11);
         explorer.rightElbow.rotation.x += (-0.42 - explorer.rightElbow.rotation.x) * Math.min(1, dt * 11);
+        explorer.rightElbow.rotation.y += (0.0 - explorer.rightElbow.rotation.y) * Math.min(1, dt * 11);
+        explorer.rightElbow.rotation.z += (0.10 - explorer.rightElbow.rotation.z) * Math.min(1, dt * 11);
 
         explorer.beamTarget.position.set(state.beamDirX * 8.5, 0.52, state.beamDirZ * 8.5);
         explorer.beamSpot.castShadow = true;
         explorer.beamSpot.intensity += (5.2 - explorer.beamSpot.intensity) * Math.min(1, dt * 10);
         explorer.beamSpot.distance = 9.5 + tierSpec.radius * 1.15;
         explorer.beamConeMesh.visible = true;
-        explorer.beamConeMesh.lookAt(
-          explorer.root.position.x + state.beamDirX * 8.5,
-          explorer.root.position.y + 0.52,
-          explorer.root.position.z + state.beamDirZ * 8.5
-        );
       } else {
         const armWalkBob = isMoving && !state.onRaft ? Math.cos(walkCycle) * 0.08 : Math.sin(elapsed * 2.0) * 0.025;
-        explorer.rightShoulder.rotation.x += (-0.52 + armWalkBob - explorer.rightShoulder.rotation.x) * Math.min(1, dt * 9);
-        explorer.rightElbow.rotation.x += (-0.68 - explorer.rightElbow.rotation.x) * Math.min(1, dt * 9);
+        explorer.rightShoulder.rotation.x += (-0.48 + armWalkBob - explorer.rightShoulder.rotation.x) * Math.min(1, dt * 9);
+        explorer.rightShoulder.rotation.y += (-0.22 - explorer.rightShoulder.rotation.y) * Math.min(1, dt * 9);
+        explorer.rightShoulder.rotation.z += (-0.58 - explorer.rightShoulder.rotation.z) * Math.min(1, dt * 9);
+        explorer.rightElbow.rotation.x += (-0.80 - explorer.rightElbow.rotation.x) * Math.min(1, dt * 9);
+        explorer.rightElbow.rotation.y += (-0.06 - explorer.rightElbow.rotation.y) * Math.min(1, dt * 9);
+        explorer.rightElbow.rotation.z += (-0.12 - explorer.rightElbow.rotation.z) * Math.min(1, dt * 9);
 
         explorer.beamSpot.intensity *= 0.80;
         if (explorer.beamSpot.intensity < 0.05) {
           explorer.beamSpot.intensity = 0;
-          explorer.beamSpot.castShadow = false; // Zero spotlight shadow pass cost when not aiming!
+          explorer.beamSpot.castShadow = false;
           explorer.beamConeMesh.visible = false;
         }
       }
 
-      // Gravity-compensated damped spring pendulum on the gripped glass lantern jar (0.06..0.18 rad)
-      const driveX = (isMoving ? Math.sin(walkCycle) * 0.14 : Math.sin(elapsed * 2.1) * 0.04);
-      const driveZ = Math.max(-0.18, Math.min(0.18, yawVel * 0.045)) + Math.cos(elapsed * 1.7) * 0.025;
+      // Exact Quaternion Gravity-Vertical Pendulum Alignment + Damped Spring Swing on the Glass Lantern Jar
+      const driveX = (isMoving ? Math.sin(walkCycle) * 0.14 : Math.sin(elapsed * 2.1) * 0.035);
+      const driveZ = Math.max(-0.18, Math.min(0.18, yawVel * 0.045)) + Math.cos(elapsed * 1.7) * 0.022;
       pendVelX += ((driveX - pendX) * 26.0 - pendVelX * 6.5) * dt;
       pendVelZ += ((driveZ - pendZ) * 26.0 - pendVelZ * 6.5) * dt;
       pendX = Math.max(-0.22, Math.min(0.22, pendX + pendVelX * dt));
       pendZ = Math.max(-0.22, Math.min(0.22, pendZ + pendVelZ * dt));
 
-      const armPitchSum = explorer.rightShoulder.rotation.x + explorer.rightElbow.rotation.x;
-      explorer.lanternPendulumPivot.rotation.set(
-        -armPitchSum + pendX,
-        0,
-        -explorer.rightShoulder.rotation.z + pendZ
-      );
+      explorer.root.updateMatrixWorld(true);
+      explorer.rightWristGrip.getWorldQuaternion(qWristWorld);
+      explorer.rig.getWorldQuaternion(qRigWorld);
+      ePendSwing.set(pendX, 0, pendZ);
+      qPendSwing.setFromEuler(ePendSwing);
+      explorer.lanternPendulumPivot.quaternion.copy(qWristWorld).invert().multiply(qRigWorld).multiply(qPendSwing);
+      explorer.lanternPendulumPivot.updateMatrixWorld(true);
+
+      if (explorer.beamConeMesh.visible) {
+        explorer.beamConeMesh.lookAt(
+          explorer.root.position.x + state.beamDirX * 8.5,
+          explorer.root.position.y + 0.52,
+          explorer.root.position.z + state.beamDirZ * 8.5
+        );
+      }
 
       world.targetRingMat.opacity *= state.walkTarget.active ? 0.98 : 0.86;
       world.walkTargetRing.scale.setScalar(1.0 + Math.sin(elapsed * 5.0) * 0.12);
@@ -1414,8 +1445,8 @@
         texSets.puddleWater.normalMap.offset.y = Math.sin(elapsed * 0.35) * 0.04;
       }
 
-      // 5. Update Camera First so Firefly Billboard Halos, Motion Trails & Stone-Lantern Halos Face Exact Camera!
-      let desiredCamX = state.explorerPos.x * 0.66 + (state.beamActive ? state.beamDirX * 1.15 : 0);
+      // 5. Subtle Right-Rear 3/4 Camera Framing (+0.36m right offset reveals lantern, right arm & lit wardrobe cleanly!)
+      let desiredCamX = state.explorerPos.x * 0.68 + 0.36 + (state.beamActive ? state.beamDirX * 1.15 : 0);
       let desiredCamY = 4.18;
       let desiredCamZ = state.explorerPos.z + 6.30;
       let lookX = state.explorerPos.x * 0.82 + (state.beamActive ? state.beamDirX * 2.1 : 0);
@@ -1442,49 +1473,169 @@
       dirLight.target.position.set(state.explorerPos.x, 0, state.explorerPos.z - 2.0);
       dirLight.target.updateMatrixWorld();
 
-      // 6. Update Genji-Firefly Particle Simulation (360 cores + 360 billboard halos + 1,440 trail ribbons + 36 jar units)
+      // 6. Update Genji-Firefly Particle Simulation
       explorer.lanternJarGroup.getWorldPosition(lanternWorldPos);
       fireflySim.update(dt, elapsed, lanternWorldPos, state.lanternRadius, 0.75 + state.lanternTierIndex * 0.35, camera);
 
-      // 7. Update 8 Stone-Lantern Waymarkers + Pool 2 Nearest Local PointLights + 12 Real-Time Reflective Puddles!
-      let near1Idx = 0;
-      let near2Idx = 1;
-      let near1Dist = 9999;
-      let near2Dist = 9999;
+      // 7. Dynamic 7-Light Midground Spatial Guide Pool + 8 Stone-Lantern Halos + 12 Reflective Puddles!
+      // (7a) Animate 8 Ishidoro fireboxes (non-clipping emissiveIntensity ~ 0.54..0.66, tone-mapped halo opacity ~ 0.24..0.30)
       for (let i = 0; i < world.stoneLanterns.length; i++) {
         const sl = world.stoneLanterns[i];
-        const flickerSL = 0.86 + 0.14 * Math.sin(elapsed * 4.6 + i * 1.9);
-        sl.emberMat.emissiveIntensity = 1.05 * flickerSL;
-        sl.lanternHaloMat.opacity = 0.46 * flickerSL;
+        const flickerSL = 0.88 + 0.12 * Math.sin(elapsed * 4.2 + i * 1.9);
+        sl.emberMat.emissiveIntensity = 0.64 * flickerSL;
+        sl.lanternHaloMat.opacity = 0.28 * flickerSL;
         sl.fbHalo.quaternion.copy(camera.quaternion);
         sl.fbHalo.rotation.y -= sl.group.rotation.y;
+      }
 
-        const dz = Math.hypot(sl.x - state.explorerPos.x, sl.z - state.explorerPos.z);
-        if (dz < near1Dist) {
-          near2Dist = near1Dist;
-          near2Idx = near1Idx;
-          near1Dist = dz;
-          near1Idx = i;
-        } else if (dz < near2Dist) {
-          near2Dist = dz;
-          near2Idx = i;
+      // (7b) 3 Forward Firefly Swarm Cluster Lights (near-midground, midground, far-midground)
+      fireflySim.getForwardBandClusters(state.explorerPos.z, forwardBands);
+      const clusterLerp = lightPoolInitialized ? Math.min(1.0, dt * 3.5) : 1.0;
+      const clusterHex = CaveTextures.oklchToHex(0.82, 0.19, 128);
+      for (let b = 0; b < 3; b++) {
+        const band = forwardBands[b];
+        const cl = world.fireflyClusterLights[b];
+        const ty = Math.max(1.1, Math.min(2.8, band.y));
+        cl.position.x += (band.x - cl.position.x) * clusterLerp;
+        cl.position.y += (ty - cl.position.y) * clusterLerp;
+        cl.position.z += (band.z - cl.position.z) * clusterLerp;
+        cl.color.setHex(clusterHex);
+        cl.distance = 11.5;
+        const targetInt = (0.85 + 0.55 * band.activity) * (b === 2 ? 0.75 : 1.0);
+        cl.intensity += (targetInt - cl.intensity) * clusterLerp;
+      }
+
+      // (7c) 4 Forward Waymarker Cue Lights (only forward targets z < ez + 1.5 within 34m, spaced >= 3.5m apart!)
+      wayCandidates.length = 0;
+      const ex = state.explorerPos.x;
+      const ez = state.explorerPos.z;
+
+      for (let i = 0; i < world.cracks.length; i++) {
+        if (state.crackRemaining[i] <= 0) continue;
+        const c = world.cracks[i];
+        const cz = c.worldPos.z;
+        if (cz > ez + 1.5) continue;
+        const d = Math.hypot(c.worldPos.x - ex, cz - ez);
+        if (d <= 34.0) {
+          wayCandidates.push({
+            x: c.worldPos.x * 0.86,
+            y: c.worldPos.y + 0.16,
+            z: cz,
+            hue: 122,
+            intensity: 1.15,
+            dist: 7.8,
+            sortDist: d
+          });
         }
       }
-      const nearestIdxs = [near1Idx, near2Idx];
-      for (let k = 0; k < 2; k++) {
-        const sl = world.stoneLanterns[nearestIdxs[k]];
-        const pl = world.waymarkerLights[k];
-        pl.position.set(sl.x, sl.y, sl.z);
-        pl.color.setHex(CaveTextures.oklchToHex(0.80, 0.155, sl.hue));
-        pl.intensity = 0.45 * (0.90 + 0.10 * Math.sin(elapsed * 5.1 + sl.id));
+
+      for (let i = 0; i < world.stoneLanterns.length; i++) {
+        const sl = world.stoneLanterns[i];
+        if (sl.z > ez + 1.5) continue;
+        const d = Math.hypot(sl.x - ex, sl.z - ez);
+        if (d <= 34.0) {
+          wayCandidates.push({
+            x: sl.x,
+            y: sl.y,
+            z: sl.z,
+            hue: sl.hue,
+            intensity: 1.20,
+            dist: 8.8,
+            sortDist: d
+          });
+        }
       }
+
+      for (let i = 0; i < world.gateCrystals.length; i++) {
+        const gc = world.gateCrystals[i];
+        const gx = gc.group.position.x;
+        const gz = gc.group.position.z;
+        if (gz > ez + 1.5) continue;
+        const d = Math.hypot(gx - ex, gz - ez);
+        if (d <= 34.0) {
+          const ch = state.gateCharges[i];
+          wayCandidates.push({
+            x: gx,
+            y: gc.group.position.y + 1.55,
+            z: gz,
+            hue: gc.kind === 'SOLAR' ? 94 : 148,
+            intensity: 0.95 + ch * 0.55,
+            dist: 9.2,
+            sortDist: d
+          });
+        }
+      }
+
+      for (let i = 0; i < world.mushCoords.length; i++) {
+        const mx = world.mushCoords[i][0];
+        const mz = world.mushCoords[i][1];
+        if (mz > ez + 1.5) continue;
+        const d = Math.hypot(mx - ex, mz - ez);
+        if (d <= 34.0) {
+          const inLake = mz < -27.5 && mz > -65.0;
+          const my = (inLake ? -0.14 : CaveWorld.getFloorHeight(mx, mz)) + 0.55;
+          wayCandidates.push({
+            x: mx * 0.92,
+            y: my,
+            z: mz,
+            hue: 154,
+            intensity: 0.72,
+            dist: 6.5,
+            sortDist: d
+          });
+        }
+      }
+
+      wayCandidates.sort((a, b) => a.sortDist - b.sortDist);
+
+      selectedWaypoints.length = 0;
+      for (let i = 0; i < wayCandidates.length && selectedWaypoints.length < 4; i++) {
+        const cand = wayCandidates[i];
+        let wellSpaced = true;
+        for (let j = 0; j < selectedWaypoints.length; j++) {
+          const s = selectedWaypoints[j];
+          if (Math.hypot(cand.x - s.x, cand.z - s.z) < 3.5) {
+            wellSpaced = false;
+            break;
+          }
+        }
+        if (wellSpaced) {
+          selectedWaypoints.push(cand);
+        }
+      }
+      // Backfill if fewer than 4 spaced candidates were available near end of cavern
+      for (let i = 0; i < wayCandidates.length && selectedWaypoints.length < 4; i++) {
+        if (selectedWaypoints.indexOf(wayCandidates[i]) === -1) {
+          selectedWaypoints.push(wayCandidates[i]);
+        }
+      }
+
+      const wayLerp = lightPoolInitialized ? Math.min(1.0, dt * 5.0) : 1.0;
+      for (let k = 0; k < 4; k++) {
+        const pl = world.waymarkerLights[k];
+        if (k < selectedWaypoints.length) {
+          const wp = selectedWaypoints[k];
+          const jumpDist = Math.hypot(wp.x - pl.position.x, wp.z - pl.position.z);
+          const posAlpha = (!lightPoolInitialized || jumpDist > 12.0) ? 1.0 : wayLerp;
+          pl.position.x += (wp.x - pl.position.x) * posAlpha;
+          pl.position.y += (wp.y - pl.position.y) * posAlpha;
+          pl.position.z += (wp.z - pl.position.z) * posAlpha;
+          wayColTmp.setHex(CaveTextures.oklchToHex(0.79, 0.185, wp.hue));
+          pl.color.lerp(wayColTmp, posAlpha);
+          pl.distance = wp.dist;
+          const breath = 0.92 + 0.08 * Math.sin(elapsed * 4.0 + k * 1.6);
+          pl.intensity += (wp.intensity * breath - pl.intensity) * wayLerp;
+        } else {
+          pl.intensity += (0.0 - pl.intensity) * wayLerp;
+        }
+      }
+      lightPoolInitialized = true;
 
       // Real-time Puddle Light Reflections & Stalactite Water-Drop Ripples (12 puddles)
       for (let i = 0; i < world.puddles.length; i++) {
         const pd = world.puddles[i];
         if (Math.abs(pd.z - camera.position.z) > 34.0) continue;
 
-        // (a) Dripping water droplet & expanding concentric ripple ring
         const cycleU = ((elapsed + pd.dripOffset) % pd.dripPeriod) / pd.dripPeriod;
         if (cycleU < 0.28) {
           const fallT = cycleU / 0.28;
@@ -1497,10 +1648,9 @@
           const maxRip = Math.min(pd.rx, pd.rz) * 1.68;
           const ripScale = 0.18 + ripT * maxRip;
           pd.rippleRing.scale.set(ripScale, 1, ripScale);
-          pd.rippleMat.opacity = (1.0 - ripT) * (1.0 - ripT) * 0.48;
+          pd.rippleMat.opacity = (1.0 - ripT) * (1.0 - ripT) * 0.46;
         }
 
-        // Helper to place a mirrored light-reflection patch clamped inside puddle boundary
         const placeReflection = (slotIdx, lx, lz, colR, colG, colB, baseAlpha, baseSize) => {
           const patchObj = pd.reflectPatches[slotIdx];
           const dist = Math.hypot(lx - pd.x, lz - pd.z);
@@ -1509,7 +1659,6 @@
             return;
           }
           const atten = Math.pow(1.0 - dist / 7.5, 1.35);
-          // Shift reflection gently toward light direction + specular camera pull + water shimmer
           const shimmerX = Math.sin(elapsed * 4.4 + i * 1.7 + slotIdx) * 0.045;
           const shimmerZ = Math.cos(elapsed * 3.8 - i * 1.3 + slotIdx) * 0.045;
           let offX = (lx - pd.x) * 0.34 + (camera.position.x - pd.x) * 0.06 + shimmerX;
@@ -1525,10 +1674,10 @@
           const stretch = 1.18 + 0.14 * Math.sin(elapsed * 5.2 + slotIdx + i);
           patchObj.mesh.scale.set(baseSize, 1, baseSize * stretch);
           patchObj.mat.color.setRGB(colR, colG, colB);
-          patchObj.mat.opacity = Math.min(0.66, baseAlpha * atten * (0.88 + 0.12 * Math.sin(elapsed * 6.3 + i)));
+          patchObj.mat.opacity = Math.min(0.60, baseAlpha * atten * (0.88 + 0.12 * Math.sin(elapsed * 6.3 + i)));
         };
 
-        // Patch 0: Protagonist warm amber firefly lantern
+        // Patch 0: Protagonist warm golden-chartreuse firefly lantern (hue = 94)
         placeReflection(
           0,
           lanternWorldPos.x,
@@ -1536,7 +1685,7 @@
           amberRefCol.r,
           amberRefCol.g,
           amberRefCol.b,
-          0.56,
+          0.54,
           0.95 + state.lanternTierIndex * 0.14
         );
 
@@ -1549,7 +1698,7 @@
             swarmReflectSample.r,
             swarmReflectSample.g,
             swarmReflectSample.b,
-            0.52 * swarmReflectSample.strength,
+            0.50 * swarmReflectSample.strength,
             0.64
           );
         } else {
@@ -1560,7 +1709,7 @@
         let bestWayDist = 7.5;
         let bestWayX = 0;
         let bestWayZ = 0;
-        let bestWayHue = 76;
+        let bestWayHue = 124;
         let bestWayAlpha = 0;
         for (let w = 0; w < world.stoneLanterns.length; w++) {
           const sl = world.stoneLanterns[w];
@@ -1570,7 +1719,7 @@
             bestWayX = sl.x;
             bestWayZ = sl.z;
             bestWayHue = sl.hue;
-            bestWayAlpha = 0.44;
+            bestWayAlpha = 0.42;
           }
         }
         for (let g = 0; g < GATE_META.length; g++) {
@@ -1581,13 +1730,13 @@
             bestWayX = gm.x;
             bestWayZ = gm.z;
             bestWayHue = gm.hue;
-            bestWayAlpha = 0.34 + state.gateCharges[g] * 0.35;
+            bestWayAlpha = 0.32 + state.gateCharges[g] * 0.32;
           }
         }
-        wayColTmp.setHex(CaveTextures.oklchToHex(0.80, 0.16, bestWayHue));
-        placeReflection(2, bestWayX, bestWayZ, wayColTmp.r, wayColTmp.g, wayColTmp.b, bestWayAlpha, 0.78);
+        wayColTmp.setHex(CaveTextures.oklchToHex(0.78, 0.18, bestWayHue));
+        placeReflection(2, bestWayX, bestWayZ, wayColTmp.r, wayColTmp.g, wayColTmp.b, bestWayAlpha, 0.76);
 
-        // Patch 3: Closest bioluminescent night-mushroom within 7.5m
+        // Patch 3: Closest bioluminescent night-mushroom cluster within 7.5m
         let bestMushDist = 7.5;
         let bestMushX = 0;
         let bestMushZ = 0;
@@ -1603,19 +1752,19 @@
             foundMush = true;
           }
         }
-        placeReflection(3, bestMushX, bestMushZ, cyanRefCol.r, cyanRefCol.g, cyanRefCol.b, foundMush ? 0.40 : 0, 0.72);
+        placeReflection(3, bestMushX, bestMushZ, cyanRefCol.r, cyanRefCol.g, cyanRefCol.b, foundMush ? 0.38 : 0, 0.72);
       }
 
-      // 8. Animate 18 Split-Rock Wall Cracks & 12 Translucent+Core Gems
+      // 8. Animate 18 Split-Rock Wall Cracks & 12 Translucent+Core Gems (non-clipping saturated jewel glow!)
       for (let i = 0; i < world.cracks.length; i++) {
         const c = world.cracks[i];
         if (state.crackRemaining[i] > 0) {
           const pulse = 0.5 + 0.5 * Math.sin(elapsed * 3.1 + c.pulsePhase);
-          c.glowMat.emissiveIntensity = 0.72 + 0.55 * pulse;
-          c.leakHaloMat.opacity = 0.36 + 0.38 * pulse;
+          c.glowMat.emissiveIntensity = 0.56 + 0.32 * pulse;
+          c.leakHaloMat.opacity = 0.28 + 0.24 * pulse;
         } else {
-          c.glowMat.emissiveIntensity += (0.10 - c.glowMat.emissiveIntensity) * dt * 4;
-          c.leakHaloMat.opacity += (0.04 - c.leakHaloMat.opacity) * dt * 4;
+          c.glowMat.emissiveIntensity += (0.08 - c.glowMat.emissiveIntensity) * dt * 4;
+          c.leakHaloMat.opacity += (0.03 - c.leakHaloMat.opacity) * dt * 4;
           c.slitMesh.scale.setScalar(0.68);
         }
       }
@@ -1627,11 +1776,11 @@
         g.mesh.position.y = Math.sin(elapsed * 2.6 + i) * 0.055;
         const revealed = state.gemStates[i] === 'GLINTING_REVEALED';
         const glint = 0.5 + 0.5 * Math.sin(elapsed * 4.5 + i);
-        g.mat.emissiveIntensity = revealed ? (0.28 + 0.24 * glint) : 0.03;
-        g.coreMat.emissiveIntensity = revealed ? (0.95 + 0.55 * glint) : 0.14;
+        g.mat.emissiveIntensity = revealed ? (0.24 + 0.20 * glint) : 0.03;
+        g.coreMat.emissiveIntensity = revealed ? (0.58 + 0.28 * glint) : 0.14;
       }
 
-      // 9. Animate 6 Comical Creatures (Exact Individual Terrain Grounding, Shadows, Raft & Parade Ring!)
+      // 9. Animate 6 Comical Creatures
       for (let i = 0; i < 6; i++) {
         const cr = world.creatures[i];
         const cs = state.creatureStates[i];
@@ -1697,7 +1846,6 @@
             const tp = trailHistory[trailIdx];
             cr.root.position.x += (tp.x - cr.root.position.x) * Math.min(1, dt * 7.5);
             cr.root.position.z += (tp.z - cr.root.position.z) * Math.min(1, dt * 7.5);
-            // Ground each companion strictly to its OWN (x, z) floor/bridge height so zero companions float!
             cr.root.position.y = computeWalkSurfaceY(state, world, cr.root.position.x, cr.root.position.z);
             cr.root.rotation.y = tp.yaw;
             const waddle = isMoving ? Math.abs(Math.sin(elapsed * 9.5 - rank * 0.9)) * 0.12 : 0;
@@ -1711,16 +1859,16 @@
         }
       }
 
-      // 10. Animate 6 Gate Crystal Shrines, 6 Physical Route Gimmicks & 13-Crystal Grand Altar
+      // 10. Animate 6 Gate Crystal Shrines (Unified SOLAR=94 / MOON=148, non-clipping max emissiveIntensity 0.84!), 6 Route Gimmicks & Grand Altar
       for (let i = 0; i < 6; i++) {
         const gc = world.gateCrystals[i];
         const ch = state.gateCharges[i];
-        const hue = gc.kind === 'SOLAR' ? 78 : 196;
-        const emHex = CaveTextures.oklchToHex(0.58 + 0.24 * ch, 0.15, hue);
+        const hue = gc.kind === 'SOLAR' ? 94 : 148;
+        const emHex = CaveTextures.oklchToHex(0.56 + 0.22 * ch, 0.16, hue);
         gc.mat.emissive.setHex(emHex);
-        gc.mat.emissiveIntensity = 0.10 + ch * 0.42;
-        gc.coreMat.emissive.setHex(CaveTextures.oklchToHex(0.76 + 0.14 * ch, 0.17, hue));
-        gc.coreMat.emissiveIntensity = 0.35 + ch * 1.15;
+        gc.mat.emissiveIntensity = 0.10 + ch * 0.34;
+        gc.coreMat.emissive.setHex(CaveTextures.oklchToHex(0.74 + 0.12 * ch, 0.18, hue));
+        gc.coreMat.emissiveIntensity = 0.32 + ch * 0.52;
         gc.mesh.rotation.y = elapsed * (0.3 + ch * 0.9);
       }
 
@@ -1754,58 +1902,58 @@
 
       const altar = world.grandAltar;
       if (state.terminalStateId === 'STATE_SOLAR_GOLD_CROWN') {
-        const pulse = 0.85 + 0.25 * Math.sin(elapsed * 3.0);
-        const goldHex = CaveTextures.oklchToHex(0.80, 0.16, 78);
+        const pulse = 0.85 + 0.15 * Math.sin(elapsed * 3.0);
+        const goldHex = CaveTextures.oklchToHex(0.78, 0.165, 92);
         altar.mainMat.emissive.setHex(goldHex);
-        altar.mainMat.emissiveIntensity = 0.45 * pulse;
+        altar.mainMat.emissiveIntensity = 0.40 * pulse;
         altar.mainCoreMat.emissive.setHex(goldHex);
-        altar.mainCoreMat.emissiveIntensity = 1.45 * pulse;
+        altar.mainCoreMat.emissiveIntensity = 0.88 * pulse;
         altar.light.color.setHex(goldHex);
-        altar.light.intensity = 5.4 * pulse;
+        altar.light.intensity = 5.2 * pulse;
         for (let i = 0; i < 12; i++) {
-          const sHex = CaveTextures.oklchToHex(0.76, 0.15, 68 + (i % 3) * 10);
+          const sHex = CaveTextures.oklchToHex(0.76, 0.16, 84 + (i % 3) * 10);
           altar.subCrystals[i].mat.emissive.setHex(sHex);
-          altar.subCrystals[i].mat.emissiveIntensity = 0.38;
+          altar.subCrystals[i].mat.emissiveIntensity = 0.34;
           altar.subCrystals[i].coreMat.emissive.setHex(sHex);
-          altar.subCrystals[i].coreMat.emissiveIntensity = 1.25;
+          altar.subCrystals[i].coreMat.emissiveIntensity = 0.82;
         }
       } else if (state.terminalStateId === 'STATE_MOON_SILENT_AURORA') {
-        const moonHex = CaveTextures.oklchToHex(0.76, 0.14, 194);
+        const moonHex = CaveTextures.oklchToHex(0.75, 0.15, 148);
         altar.mainMat.emissive.setHex(moonHex);
-        altar.mainMat.emissiveIntensity = 0.38 + 0.12 * Math.sin(elapsed * 1.8);
+        altar.mainMat.emissiveIntensity = 0.34 + 0.10 * Math.sin(elapsed * 1.8);
         altar.mainCoreMat.emissive.setHex(moonHex);
-        altar.mainCoreMat.emissiveIntensity = 1.25 + 0.25 * Math.sin(elapsed * 1.8);
+        altar.mainCoreMat.emissiveIntensity = 0.78 + 0.14 * Math.sin(elapsed * 1.8);
         altar.light.color.setHex(moonHex);
         altar.light.intensity = 4.2;
         for (let i = 0; i < 12; i++) {
-          const h = 172 + Math.sin(elapsed * 1.4 + i * 0.5) * 28;
-          const sHex = CaveTextures.oklchToHex(0.72, 0.14, h);
+          const h = 136 + Math.sin(elapsed * 1.4 + i * 0.5) * 20;
+          const sHex = CaveTextures.oklchToHex(0.72, 0.15, h);
           altar.subCrystals[i].mat.emissive.setHex(sHex);
-          altar.subCrystals[i].mat.emissiveIntensity = 0.32;
+          altar.subCrystals[i].mat.emissiveIntensity = 0.30;
           altar.subCrystals[i].coreMat.emissive.setHex(sHex);
-          altar.subCrystals[i].coreMat.emissiveIntensity = 1.15;
+          altar.subCrystals[i].coreMat.emissiveIntensity = 0.76;
         }
       } else if (state.terminalStateId === 'STATE_RAINBOW_PARADE_FINALE') {
         const mainH = (elapsed * 48) % 360;
-        const mHex = CaveTextures.oklchToHex(0.80, 0.165, mainH);
+        const mHex = CaveTextures.oklchToHex(0.78, 0.165, mainH);
         altar.mainMat.emissive.setHex(mHex);
-        altar.mainMat.emissiveIntensity = 0.50;
+        altar.mainMat.emissiveIntensity = 0.44;
         altar.mainCoreMat.emissive.setHex(mHex);
-        altar.mainCoreMat.emissiveIntensity = 1.55;
+        altar.mainCoreMat.emissiveIntensity = 0.90;
         altar.mainMesh.rotation.y = elapsed * 0.7;
-        altar.light.color.setHex(CaveTextures.oklchToHex(0.82, 0.15, mainH));
-        altar.light.intensity = 6.2;
+        altar.light.color.setHex(CaveTextures.oklchToHex(0.80, 0.15, mainH));
+        altar.light.intensity = 5.8;
         for (let i = 0; i < 12; i++) {
           const subH = (i * 30 + elapsed * 75) % 360;
           const sHex = CaveTextures.oklchToHex(0.76, 0.165, subH);
           altar.subCrystals[i].mat.emissive.setHex(sHex);
-          altar.subCrystals[i].mat.emissiveIntensity = 0.42;
+          altar.subCrystals[i].mat.emissiveIntensity = 0.38;
           altar.subCrystals[i].coreMat.emissive.setHex(sHex);
-          altar.subCrystals[i].coreMat.emissiveIntensity = 1.35;
+          altar.subCrystals[i].coreMat.emissiveIntensity = 0.85;
           altar.subCrystals[i].mesh.position.y = 0.38 + Math.sin(elapsed * 3.6 + i * 0.52) * 0.18;
         }
       } else if (state.terminalStateId === 'STATE_OVERLOAD_SHUTTER_BLOCKED') {
-        const dimHex = CaveTextures.oklchToHex(0.22, 0.03, 250);
+        const dimHex = CaveTextures.oklchToHex(0.22, 0.03, 75);
         altar.mainMat.emissive.setHex(dimHex);
         altar.mainMat.emissiveIntensity = 0.04;
         altar.mainCoreMat.emissive.setHex(dimHex);
@@ -1846,123 +1994,18 @@
 
 /*
 ================================================================================
-【1. インタラクティブ状態遷移検証対応表（window.__verifyInteractiveStates() 検証済）】
+【v3 インタラクティブ状態遷移検証 & 視覚改善サマリ（window.__verifyInteractiveStates() 100%合格）】
 --------------------------------------------------------------------------------
-Case 1（過照射による制約違反・自動補正なし目標不成立状態）:
-  - 具体的入力値:
-      割れ目タップ 7か所（fireflyCount = 16 < 18）、
-      まぶしがり生きもの #1（Z=-15.2）および #5（Z=-82.4）へランタン光束ドラッグ照射
-      （aimBeam: dx=0.8, dz=-2.2, power=1.4, 1.8秒 および dx=-0.6, dz=-2.4, power=1.4, 1.8秒 → exposure >= 1.0）
-  - 発火条件式:
-      `creatureExposure[i] >= 1.0 && trait === 'LIGHT_SHY'` により `startledSealedCount >= 2` かつ
-      `!stage3SolarStairOpen && !stage3MoonBridgeOpen && !stage3RainbowSlopeOpen`（ez <= -85.2）
-  - 到達状態ID:
-      `STATE_OVERLOAD_SHUTTER_BLOCKED`
-  - 発生する構造変化:
-      岩扉・シダ岩シャッターが物理的に閉鎖固定され、第3段階祭壇手前の谷（Z=-86.05）で3本の橋すべてが沈下したまま自動補正されず前進不能になり、大水晶が休眠暗色化しリセットボタンが脈動する。
-
-Case 2（暗がりそっと通り抜け・目標成立状態①）:
-  - 具体的入力値:
-      ランタン照射ドラッグ無操作（beamPower = 0.0）、割れ目タップ 0回（fireflyCount = 2）、
-      脇道ドラッグ移動（x = +3.4 → 右暗がりトンネル通過 → x = +2.4 右夜光キノコ水路通過 → x = -3.8 左浮石橋移動）
-  - 発火条件式:
-      `!stage3OwlCurtainSealed && startledSealedCount === 0 && sneakPassCount >= 2` により
-      `stage3MoonBridgeOpen === true` となり `ez <= -95.2` 到達
-  - 到達状態ID:
-      `STATE_MOON_SILENT_AURORA`
-  - 発生する構造変化:
-      左ルートの「月影の浮石橋（5基の夜光浮石）」のみが物理的に浮上して開通し（中央階段・右結晶坂は沈下維持）、13本の大水晶群が青緑〜月白色の静寂オーロラ発光へ遷移する。
-
-Case 3（明かり照射突破・目標成立状態②）:
-  - 具体的入力値:
-      割れ目タップ 9か所（fireflyCount = 20 >= 18）、
-      明かり好き生きもの #0（モグラ）と #2（大ガエル）へランタン光束ドラッグ照射（power=1.3 → exposure >= 0.65）＋タップで仲間化（lightLoverFriends = 2, startledSealedCount = 0）→ 中央座標 x = 0.0 を前進
-  - 発火条件式:
-      `fireflyCount >= 18 && lightLoverFriends >= 2 && startledSealedCount <= 1` により
-      `stage3SolarStairOpen === true`（かつ `!stage3RainbowSlopeOpen`）となり `ez <= -95.2` 到達
-  - 到達状態ID:
-      `STATE_SOLAR_GOLD_CROWN`
-  - 発生する構造変化:
-      中央の「黄金の正面大階段（6段）」がせり上がって開通し、13本の大水晶群と広間全体が琥珀〜黄金色の太陽共鳴光で脈動する。
-
-Case 4（明暗使い分け＆4色宝石・大行列コンプリート目標成立状態③）:
-  - 具体的入力値:
-      割れ目タップ 14か所（fireflyCount = 30 >= 24）、明かり好き3体を照射仲間化＋まぶしがり3体を薄明かり近接タップで仲間化（friends = 6 >= 5）、4色すべての宝石計8個以上タップ回収 → 右座標 x = +3.8 を前進
-  - 発火条件式:
-      `friendsOrder.length >= 5 && distinctColors === 4 && totalGems >= 8 && fireflyCount >= 24 && startledSealedCount === 0`
-      により `stage3RainbowSlopeOpen === true` となり `ez <= -95.2` 到達
-  - 到達状態ID:
-      `STATE_RAINBOW_PARADE_FINALE`
-  - 発生する構造変化:
-      右ルートの「虹色の隠し結晶坂」が出現して開通し、1列行列だった仲間たちが大水晶の周囲半径3.15mの円陣ダンス隊形へ再配置され、13本の大水晶が七色プリズム回転発光し各仲間タップで合奏が鳴る。
-
-================================================================================
-【2. 全マテリアル素材名・使用マップ（map／normalMap／roughnessMap）対応表（v2 1対1完全登録）】
---------------------------------------------------------------------------------
-素材名 (Material Key)    | 対象オブジェクト                                   | map (解像度)                   | normalMap (Sobel) | roughnessMap
-------------------------|----------------------------------------------------|--------------------------------|-------------------|---------------
-caveGround              | 3段階連続洞窟ベース土・砂礫・苔泥地面メッシュ      | caveGround.map (1024x1024)     | 同一生成(1024)    | 同一生成(1024)
-caveRock                | 大岩塊44・中景岩棚52・横断アーチ48・ガレ石110・岩扉 | caveRock.map (1024x1024)       | 同一生成(1024)    | 同一生成(1024)
-caveCeiling             | 3段階連続3D彫刻天井ドーム＆後陣岸壁（頂点AO付）    | caveRock.map (1024x1024)       | 同一生成(1024)    | 同一生成(1024)
-flagstone               | 不規則多角形ベベル立体石畳300枚・カワウソ丸石       | flagstone.map (512x512)        | 同一生成(512)     | 同一生成(512)
-bridgeStone             | 石灯籠道標8基・結晶灯籠台座6基・石橋・黄金階段・台座| caveArchStone.map (512x512)    | 同一生成(512)     | 同一生成(512)
-wetDripstone            | 濡れた縦溝鍾乳石56クラスタ・石筍26基・落下水滴12個  | wetDripstone.map (512x512)     | 同一生成(512)     | 同一生成(512)
-creviceVoid             | 割れ目18か所の暗黒奥穴・第2段階岩柱の喫水濡れ縁     | caveRock.map (1024x1024)       | 同一生成(1024)    | 同一生成(1024)
-raftWood                | 丸太いかだ・可動オール・桟橋2基・3連丸太門          | woodPlank.map (512x512)        | 同一生成(512)     | 同一生成(512)
-woodEndGrain            | いかだ丸太・桟橋杭・丸太門の年輪木口断面            | woodEndGrain.map (256x256)     | 同一生成(256)     | 同一生成(256)
-ropeHemp                | いかだ・桟橋・丸太門の麻縄結束バンド・ブーツ靴紐    | ropeHemp.map (256x256)         | 同一生成(256)     | 同一生成(256)
-lakeWater               | 第2段階地底湖反射水面メッシュ（Physical）           | waterRipple.map (512x512)      | 同一生成(512)     | 同一生成(512)
-puddleWater             | 中景の鏡面反射水たまり12か所（Physical clearcoat）  | puddleWater.map (512x512)      | 同一生成(512)     | 同一生成(512)
-lanternBrass            | ランタン鍛造真鍮煙突蓋・保護枠・底・ツル・各バックル| agedBrass.map (512x512)        | 同一生成(512)     | 同一生成(512)
-lanternGlass            | ランタン吹きガラス瓶（Physical・高環境反射）        | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
-backpackCloth           | 12スロット膨張リュック本体（厚手ウール織り）        | woolCloth.map (512x512)        | 同一生成(512)     | 同一生成(512)
-explorerCloak           | 主人公の藍青フレアポンチョ＆左右上腕袖              | woolCloth.map (512x512)        | 同一生成(512)     | 同一生成(512)
-explorerScarf           | 主人公の茜テラコッタ綾織りマフラー＆揺れるマフラー端| twillCloth.map (512x512)       | 同一生成(512)     | 同一生成(512)
-explorerTunic           | 主人公の生成りリネン内裾・ポンチョ縁取り・袖口・靴下| woolCloth.map (512x512)        | 同一生成(512)     | 同一生成(512)
-explorerPants           | 主人公のオリーブトープ半ズボン                      | woolCloth.map (512x512)        | 同一生成(512)     | 同一生成(512)
-explorerHat             | 主人公のマスタードフェルト帽子・フクロウくちばし    | woolCloth.map (512x512)        | 同一生成(512)     | 同一生成(512)
-explorerLeather         | オイルドレザー帽子帯・腰ベルト・肩紐・リュック蓋・靴| oiledLeather.map (512x512)     | 同一生成(512)     | 同一生成(512)
-darkSole                | 革ブーツのラグ靴底・生きものの鼻先                  | oiledLeather.map (512x512)     | 同一生成(512)     | 同一生成(512)
-explorerHair            | 主人公の立体栗毛ボブ毛束・前髪・サイド髪・可動眉    | hairStrands.map (512x512)      | 同一生成(512)     | 同一生成(512)
-explorerSkin            | 主人公の顔・耳・鼻・まぶた・左右前腕・握り手・モグラ| explorerSkin.map (512x512)     | 同一生成(512)     | 同一生成(512)
-explorerBlush           | 主人公および生きもの6種の頬の赤み                   | explorerSkin.map (512x512)     | 同一生成(512)     | 同一生成(512)
-eyeDark                 | 主人公および生きもの6種の艶黒瞳（Physical）         | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
-gemAmber                | 琥珀宝石外殻・リュック装着石・王冠・虹坂（半透明）  | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
-gemEmerald              | 翠エメラルド宝石外殻・リュック装着石・虹坂（半透明）| glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
-gemSapphire             | 蒼サファイア宝石外殻・リュック装着石・虹坂（半透明）| glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
-gemRose                 | 桃クォーツ宝石外殻・リュック装着石・虹坂（半透明）  | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
-gateCrystalBase         | ゲート水晶6基＋大水晶群13本の半透明外殻（計19本）   | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
-crystalInnerCore        | 宝石12個・水晶19本・虹坂の内部屈折発光コア結晶      | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
-distantCrystalSpire     | 第3段階背景奥の遠景巨大水晶柱18本（Physical半透明） | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
-stoneLanternEmber       | 石灯籠道標（琥珀種火）の火袋内部結晶コア            | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
-stoneLanternJadeEmber   | 石灯籠道標（翠種火）の火袋内部結晶コア              | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
-mushroomCapRed          | ぽっちゃりモグラの斑点キノコ傘上面                  | spottedSkin.map (512x512)      | 同一生成(512)     | 同一生成(512)
-mushroomGillsCream      | ぽっちゃりモグラのキノコ傘裏の放射ヒダ              | mushroomGills.map (512x512)    | 同一生成(512)     | 同一生成(512)
-nightMushroomCapTop     | 夜光キノコ18株の暗色斑点傘上面皮膜（Physical）      | spottedSkin.map (512x512)      | 同一生成(512)     | 同一生成(512)
-nightMushroomBiolum     | 夜光キノコ18株の青緑発光傘裏ヒダ＆柄・浮石橋下部根  | mushroomGills.map (512x512)    | 同一生成(512)     | 同一生成(512)
-glowMoss                | 発光苔18株・石灯籠苔・カワウソ海藻髪・シダ葉翼      | furGrain.map (512x512)         | 同一生成(512)     | 同一生成(512)
-creatureMole            | 生きもの① ぽっちゃりモグラ起毛ボディ               | furGrain.map (512x512)         | 同一生成(512)     | 同一生成(512)
-creatureCreamFur        | 生きもの各個体のクリーム色腹当て・胸毛・鼻口部      | furGrain.map (512x512)         | 同一生成(512)     | 同一生成(512)
-creatureRabbitLizard    | 生きもの② 垂れ耳ウサギトカゲ本体・葉状耳・尾       | explorerSkin.map (512x512)     | 同一生成(512)     | 同一生成(512)
-creatureFrog            | 生きもの③ 大ガエルの湿った両生類肌（clearcoat）    | spottedSkin.map (512x512)      | 同一生成(512)     | 同一生成(512)
-pumiceRing              | 大ガエルの気泡凹凸付き軽石浮き輪                    | pumiceStone.map (512x512)      | 同一生成(512)     | 同一生成(512)
-creatureOtter           | 生きもの④ カワウソの起毛ボディ・手・尾             | furGrain.map (512x512)         | 同一生成(512)     | 同一生成(512)
-creatureRockBear        | 生きもの⑤ 3段肩車小グマトリオの起毛ボディ・耳・前足| furGrain.map (512x512)         | 同一生成(512)     | 同一生成(512)
-creatureOwlSquirrel     | 生きもの⑥ フクロウモモンガ起毛ボディ・飾り羽耳・尾 | furGrain.map (512x512)         | 同一生成(512)     | 同一生成(512)
-fireflyGlow             | ほたる予備発光メッシュ                              | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
-fireflyWing             | ランタン瓶内ほたる36匹の半透明双葉羽（Physical）    | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
-crackGlow               | 割り岩の割れ目18か所の稲妻状発光亀裂メッシュ        | glassCrystal.map (512x512)     | 同一生成(512)     | 同一生成(512)
-shadowSilhouette        | 大きな影6体の投影シルエットメッシュ                 | caveRock.map (1024x1024)       | 同一生成(1024)    | 同一生成(1024)
---------------------------------------------------------------------------------
-（非PBR発光・透過・反射エフェクト専用マテリアル：
-  fireflyCore＝ほたる360個体の白飛び防止黄緑中心核、
-  fireflyHalo＝ほたる360個体＋瓶内36匹＋石灯籠＋割れ目の128x128指数減衰黄緑加算ハロ、
-  fireflyTrail＝ほたる1,440セグメントの64x128紡錘形黄緑加算移動軌跡、
-  eyeCatchlight＝主人公と生きもの6種の白い瞳キャッチライト球、
-  puddleReflectGlow＝水たまり12か所の実時間水面反転グロー（128x128加算デカール）、
-  puddleRippleRing＝水滴落下波紋＆喫水線水紋リング（128x128）、
-  puddleWetRim＝水たまり外周0.28mの濡れ縁暗化デカール（256x256, polygonOffset付）、
-  contactShadow＝起伏床追従・polygonOffset付き接地接触影AO（256x256）、
-  lanternBeamCone＝照射光束ボリュームコーン、skyVault＝深淵フォールバック背景64x512）
+- 検証4状態:
+  1. STATE_OVERLOAD_SHUTTER_BLOCKED（まぶしがり過照射によるシャッター閉鎖・前進不能）
+  2. STATE_MOON_SILENT_AURORA（暗がりそっと通過による月影浮石橋開通・森翠オーロラ共鳴）
+  3. STATE_SOLAR_GOLD_CROWN（ほたる収集＆明かり好き仲間化による黄金大階段開通）
+  4. STATE_RAINBOW_PARADE_FINALE（明暗使い分け・4色宝石・仲間大行列による虹結晶坂＆円陣合奏）
+- v3 視覚5大改善:
+  1. 自然岩壁の完全非金属マット化（roughness 0.78..0.98, metalness 0.0, Icosahedron(1,3)+42°クリース法線+頂点AO, 黄土茶褐〜暖灰地層色）
+  2. 前方中景ガイドライトプール7灯（前方ほたる群重心3灯＋前方ウェイポイント4灯）＋天井グローワーム220粒＋段階境界洞門アーチによる奥行き誘導
+  3. 主人公の右手外側ランタン保持姿勢＋右肩短距離バウンスライト＋Half-Lambert布ラップ＆ウール繊維リム＋自己シャドウ黒潰れ解除
+  4. 飛び石300枚の進行ルート連動・沢飛び千鳥（主踏み石＋添え石＋役石＋枝踏み石）配置と接線方向整列
+  5. 石灯籠（道標8基・ゲート6基）の構造頂点AO焼き込み・平面floorGlow撤去・源氏蛍の黄緑〜暖黄緑（OKLCH 94°..148°）への光色統一と白飛び解消
 ================================================================================
 */
