@@ -1,11 +1,14 @@
 /**
  * js/main.js
- * Three.js r128 True-3D Interactive Game Controller for『はらぺこ動物のへんてこレストラン』
+ * Three.js r128 True-3D Interactive Game Controller for『はらぺこ動物のへんてこレストラン』 (v2 Visual Refresh)
  *
  * Implements:
  * - PerspectiveCamera with real 3D drag-reach parallax & free orbit viewing
- * - DirectionalLight 2048 PCFSoftShadowMap + PMREMGenerator RoomEnvironment + Contact AO
- * - ACESFilmicToneMapping (exposure 1.08), OKLCH sky gradient & FogExp2 depth
+ * - 3/4 Cross-Front Key DirectionalLight (-4.5, 7.2, 1.8) casting crisp awning shadows across stall & counter,
+ *   high-density 2048 PCFSoftShadowMap, disciplined HemisphereLight, localized Stall Lantern Light & Sky Back-Rim Light
+ * - ACESFilmicToneMapping (exposure 1.00), OKLCH sky gradient & clear atmospheric FogExp2 (0.014)
+ * - Exact Y=0.94m countertop grounding & dual-level seated animal Contact AO
+ * - Expressive 2-state Animal Mouth & Brow animations synchronized with FSM states
  * - Strict Rust-style FSM dispatch (js/fsm.js) + 166-combo / 30-reaction Table Lookups (js/reaction_table.js)
  * - 3 Stages (12 Orders), 3 Visible Accumulations (6 Cards, 16 Mess Nodes, 12 Flowers + 4 Arch Tiers),
  *   3 Cross-Entity Multi-Step Chains, 3 Finale Relief Paintings, and window.__verifyInteractiveStates()
@@ -48,12 +51,12 @@
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.00;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(TEX.oklchHex(0.74, 0.08, 175), 0.024);
+    scene.fog = new THREE.FogExp2(TEX.oklchHex(0.72, 0.08, 175), 0.014);
 
     // PMREMGenerator + RoomEnvironment IBL reflections for metal, water, glass
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -81,10 +84,10 @@
     // Perspective Camera (NEVER fixed: responds to drag reach parallax, orbit & stage framing)
     const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 95);
     const camState = {
-      basePos: new THREE.Vector3(0, 3.65, 5.35),
-      baseLook: new THREE.Vector3(0, 0.92, -0.35),
-      currPos: new THREE.Vector3(0, 3.65, 5.35),
-      currLook: new THREE.Vector3(0, 0.92, -0.35),
+      basePos: new THREE.Vector3(0, 3.50, 5.15),
+      baseLook: new THREE.Vector3(0, 0.96, -0.25),
+      currPos: new THREE.Vector3(0, 3.50, 5.15),
+      currLook: new THREE.Vector3(0, 0.96, -0.25),
       reachOffset: new THREE.Vector3(0, 0, 0),
       lookOffset: new THREE.Vector3(0, 0, 0),
       orbitYaw: 0,
@@ -93,31 +96,46 @@
     camera.position.copy(camState.currPos);
     camera.lookAt(camState.currLook);
 
-    // Lighting: Hemisphere + Warm Key DirectionalLight (2048 PCFSoftShadowMap) + Rim Fill
+    // -----------------------------------------------------------------------
+    // Lighting: Disciplined Hemisphere + 3/4 Cross-Key Sunlight (2048 ShadowMap)
+    //           + Localized Stall Lantern Light + Subtle Sky Back-Rim Light
+    // -----------------------------------------------------------------------
     const hemiLight = new THREE.HemisphereLight(
-      TEX.oklchHex(0.86, 0.06, 90),
-      TEX.oklchHex(0.42, 0.08, 65),
-      0.66
+      TEX.oklchHex(0.82, 0.06, 225),
+      TEX.oklchHex(0.22, 0.05, 56),
+      0.34
     );
     scene.add(hemiLight);
 
-    const dirLight = new THREE.DirectionalLight(TEX.oklchHex(0.88, 0.07, 82), 1.24);
-    dirLight.position.set(4.8, 8.6, 5.6);
+    const dirLight = new THREE.DirectionalLight(TEX.oklchHex(0.90, 0.07, 82), 1.85);
+    dirLight.position.set(-4.5, 7.2, 1.8);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.set(2048, 2048);
     dirLight.shadow.camera.near = 1.0;
-    dirLight.shadow.camera.far = 26.0;
-    dirLight.shadow.camera.left = -7.5;
-    dirLight.shadow.camera.right = 7.5;
-    dirLight.shadow.camera.top = 7.5;
-    dirLight.shadow.camera.bottom = -7.5;
-    dirLight.shadow.bias = -0.0005;
-    dirLight.shadow.normalBias = 0.022;
+    dirLight.shadow.camera.far = 24.0;
+    dirLight.shadow.camera.left = -6.2;
+    dirLight.shadow.camera.right = 6.2;
+    dirLight.shadow.camera.top = 6.2;
+    dirLight.shadow.camera.bottom = -6.2;
+    dirLight.shadow.bias = -0.0003;
+    dirLight.shadow.normalBias = 0.016;
     scene.add(dirLight);
 
-    const warmFill = new THREE.PointLight(TEX.oklchHex(0.78, 0.15, 62), 0.55, 12);
-    warmFill.position.set(-2.4, 2.6, 1.8);
-    scene.add(warmFill);
+    // Localized warm eave lantern / chandelier glow (replaces flat front warmFill)
+    const stallLanternLight = new THREE.PointLight(
+      TEX.oklchHex(0.78, 0.16, 64),
+      0.34,
+      4.5,
+      2
+    );
+    stallLanternLight.position.set(0, 2.55, 0.10);
+    scene.add(stallLanternLight);
+
+    // Subtle cool sky back-rim light so shaded dark timber & fur edges separate cleanly from forest shadow
+    const rimLight = new THREE.DirectionalLight(TEX.oklchHex(0.76, 0.09, 230), 0.26);
+    rimLight.position.set(4.2, 3.6, -4.5);
+    rimLight.castShadow = false;
+    scene.add(rimLight);
 
     // -----------------------------------------------------------------------
     // 2. Materials, World Props, Utensils & 3 Visible Accumulations
@@ -141,23 +159,23 @@
 
     const env = MDL.buildWorldEnvironment(scene, mats, aoMat);
 
-    // Accumulation 1: 6-Slot Reaction Picture Card Corkboard (Counter Left-Back)
+    // Accumulation 1: 6-Slot Reaction Picture Card Corkboard (Seated cleanly on Countertop y = 0.94m!)
     const cardBoard = MDL.createCardCollectionBoard(mats, aoMat);
-    cardBoard.position.set(-2.12, 0.92, 0.42);
+    cardBoard.position.set(-2.12, 0.94, 0.42);
     cardBoard.rotation.y = 0.34;
     scene.add(cardBoard);
 
-    // Accumulation 2: 16 Comical Kitchen Mess Nodes
+    // Accumulation 2: 16 Organic Comical Kitchen Mess Splats
     const messGroup = MDL.createKitchenMessNodes(mats);
     scene.add(messGroup);
 
-    // Accumulation 3: 12 Regular-Customer Flowers + 4-Tier Vine Arch Planter (Counter Right-Back)
+    // Accumulation 3: 12 Regular-Customer Flowers + 4-Tier Vine Arch Planter (Seated cleanly on Countertop y = 0.94m!)
     const flowerPlanter = MDL.createFlowerPlanterGroup(mats, aoMat);
-    flowerPlanter.position.set(1.85, 0.92, 0.46);
+    flowerPlanter.position.set(1.85, 0.94, 0.46);
     flowerPlanter.rotation.y = -0.30;
     scene.add(flowerPlanter);
 
-    // Utensils: 1 Boiling Copper Pot + 2 Glazed Serving Plates
+    // Utensils: 1 Boiling Hammered Copper Pot + 2 Glazed Porcelain Serving Plates (y = 0.94m)
     const potGroup = MDL.createCopperPotGroup(mats, aoMat);
     potGroup.position.set(-0.68, 0.94, 0.96);
     scene.add(potGroup);
@@ -191,7 +209,7 @@
       meshGroup.add(spiceRing);
 
       meshGroup.traverse(function (m) {
-        if (m.isMesh) {
+        if (m.isMesh && (!m.material || m.material.name !== 'mat_fx_contact_ao')) {
           m.userData.interactType = 'VESSEL';
           m.userData.vesselId = id;
         }
@@ -342,7 +360,6 @@
         if (v.utensil === 'plate' && v.activeInStage) {
           v.boiloverInfused = boilover;
           v.spiceRing.visible = boilover;
-          // If a dish is already sitting on the plate when boilover erupts, rainbow foam infuses it!
           if (boilover && v.fsm.getState() === FSM.VESSEL_STATES.COOKED_READY && v.cookedDish && v.cookedDish.category === 'EARNEST') {
             v.cookedDish = RT.lookupDish(v.utensil, v.ingredients, true);
             rebuildVesselVisuals(v);
@@ -373,7 +390,6 @@
       }
       state.flowerCount = target;
 
-      // 4 progressive arch stages at 3, 6, 9, 12 flowers
       for (let t = 0; t < 4; t++) {
         archTiers[t].visible = state.flowerCount >= (t + 1) * 3;
       }
@@ -401,7 +417,6 @@
       if (!messTypesList || !messTypesList.length) return;
       const nodes = messGroup.userData.nodes;
       messTypesList.forEach(function (mType) {
-        // Prefer matching mess type slot, fallback to any inactive slot up to 16
         let chosen = null;
         for (let i = 0; i < nodes.length; i++) {
           if (!nodes[i].userData.active && nodes[i].userData.messType === mType) {
@@ -425,7 +440,6 @@
         }
       });
 
-      // Max 16/16 mess overload locks an empty pot in foam bubbles!
       if (state.activeMessCount >= 16 && vessels[0].fsm.getState() === FSM.VESSEL_STATES.EMPTY) {
         vessels[0].fsm.dispatch(FSM.VESSEL_EVENTS.FORCE_BOILOVER_LOCK, { messCount: state.activeMessCount });
         rebuildVesselVisuals(vessels[0]);
@@ -459,7 +473,7 @@
       });
 
       audio.play('spongeWipe');
-      spawnBurstParticles(new THREE.Vector3(env.spongeGroup.position.x, 1.15, env.spongeGroup.position.z), 8, 'BUBBLE');
+      spawnBurstParticles(new THREE.Vector3(env.spongeGroup.position.x, 1.12, env.spongeGroup.position.z), 8, 'BUBBLE');
       propagateEnvironmentChains();
       return cleanedAny;
     }
@@ -509,7 +523,6 @@
         vessel.dishRoot.add(dishMesh);
       }
 
-      // Tint pot simmering liquid based on ingredients or boilover
       if (vessel.utensil === 'pot') {
         const boilover = state.chains.CHAIN_MESS_TO_POT_BOILOVER === 'STOVE_RAINBOW_BOILOVER';
         if (boilover || vessel.ingredients.indexOf('rainbow_shroom') !== -1 || vessel.ingredients.indexOf('marshmallow') !== -1) {
@@ -548,7 +561,7 @@
 
       const cfg = RT.STAGE_CONFIG_TABLE[stageIdx];
 
-      // Toggle stage 3D architectural backdrop, sky dome, ground & fog
+      // Toggle stage 3D architectural backdrop, sky dome, ground, distant hills & lighting mood
       env.stageSets.forEach(function (g, i) {
         g.visible = (i === stageIdx);
       });
@@ -556,14 +569,38 @@
       skyMat.needsUpdate = true;
       env.groundMesh.material = mats.get(stageIdx === 2 ? 'mat_ground_royal_hall' : 'mat_ground_courtyard');
 
+      // Stage-linked lighting contrast & atmospheric hill colors
+      if (stageIdx === 0) {
+        dirLight.color.setHex(TEX.oklchHex(0.90, 0.07, 82));
+        dirLight.intensity = 1.85;
+        hemiLight.intensity = 0.34;
+        stallLanternLight.intensity = 0.34;
+        stallLanternLight.position.set(0, 2.55, 0.10);
+        if (env.nearHills) env.nearHills.material.color.setHex(TEX.oklchHex(0.68, 0.08, 155));
+      } else if (stageIdx === 1) {
+        dirLight.color.setHex(TEX.oklchHex(0.88, 0.10, 68));
+        dirLight.intensity = 1.70;
+        hemiLight.intensity = 0.30;
+        stallLanternLight.intensity = 0.42;
+        stallLanternLight.position.set(0, 2.55, -0.35);
+        if (env.nearHills) env.nearHills.material.color.setHex(TEX.oklchHex(0.64, 0.10, 74));
+      } else {
+        dirLight.color.setHex(TEX.oklchHex(0.80, 0.10, 58));
+        dirLight.intensity = 1.15;
+        hemiLight.intensity = 0.22;
+        stallLanternLight.intensity = 0.75;
+        stallLanternLight.position.set(0, 3.15, -1.05);
+        if (env.nearHills) env.nearHills.material.color.setHex(TEX.oklchHex(0.42, 0.11, 285));
+      }
+
       const fogColors = [
-        TEX.oklchHex(0.75, 0.08, 170),
-        TEX.oklchHex(0.72, 0.10, 68),
-        TEX.oklchHex(0.46, 0.12, 315)
+        TEX.oklchHex(0.72, 0.08, 170),
+        TEX.oklchHex(0.70, 0.10, 68),
+        TEX.oklchHex(0.38, 0.11, 305)
       ];
       scene.fog.color.setHex(fogColors[stageIdx]);
 
-      // Configure camera base framing per stage (perspective shift!)
+      // Configure camera base framing per stage
       if (stageIdx === 0) {
         camState.basePos.set(0, 3.50, 5.15);
         camState.baseLook.set(0, 0.96, -0.25);
@@ -585,7 +622,6 @@
         rebuildVesselVisuals(v);
       });
 
-      // Create seats for this stage and populate initial customers
       const coords = STAGE_SEAT_COORDS[stageIdx];
       for (let i = 0; i < cfg.seatCount; i++) {
         const seatObj = {
@@ -645,7 +681,6 @@
 
       const nextState = vessel.fsm.getState();
       if (nextState === FSM.VESSEL_STATES.FOAM_OVERFLOW_LOCKED) {
-        // 4th ingredient overload failure state (NO auto-correction!)
         vessel.cookedDish = null;
         rebuildVesselVisuals(vessel);
         spawnKitchenMess(['SOAP_FOAM', 'SOAP_FOAM']);
@@ -738,7 +773,6 @@
           : FSM.SEAT_EVENTS.RECEIVE_RUNAWAY_DISH;
         seat.fsm.dispatch(seatEv, {});
 
-        // Clear vessel & place 3D dish on counter in front of guest
         vessel.ingredients = [];
         vessel.cookedDish = null;
         vessel.supercharged = false;
@@ -746,10 +780,9 @@
 
         if (seat.servedDishMesh) scene.remove(seat.servedDishMesh);
         seat.servedDishMesh = MDL.createDishMesh(dish, mats);
-        seat.servedDishMesh.position.set(seat.x, 0.95, 0.35);
+        seat.servedDishMesh.position.set(seat.x, 0.94, 0.36);
         scene.add(seat.servedDishMesh);
 
-        // Hide order bubble & trigger declarative reaction from REACTION_TABLE
         seat.rig.userData.bubbleGroup.visible = false;
         seat.activeReaction = outcome.reaction;
         seat.hyperReaction = wasSupercharged && outcome.reaction.isRunaway;
@@ -833,7 +866,6 @@
         });
       }
 
-      // Nudged gently within its own pot/plate rest zone -> stays ready on vessel
       return FSM.Ok({
         reachedStateId: 'COOKED_RESTING_ON_VESSEL'
       });
@@ -843,6 +875,16 @@
       const ud = seat.rig.userData;
       const boost = isHyper ? 1.22 : 1.0;
       const m = rx.morph;
+
+      // Switch mouth & eyebrow expression immediately to wide delighted open-mouth state!
+      if (ud.mouthCalm && ud.mouthOpen) {
+        ud.mouthCalm.visible = false;
+        ud.mouthOpen.visible = true;
+      }
+      if (ud.browL && ud.browR) {
+        ud.browL.rotation.z = -0.28;
+        ud.browR.rotation.z = 0.28;
+      }
 
       ud.flameGroup.visible = (rx.vfx === 'STAR_FLAME_CONE');
       if (ud.bubbleShell) {
@@ -857,7 +899,7 @@
         ud.afroGroup.scale.setScalar(m.afroScale * boost);
         if (ud.maneGroup) ud.maneGroup.visible = false;
         if (ud.crownGroup) {
-          ud.crownGroup.position.y = 0.36 + m.afroScale * 0.36 * boost;
+          ud.crownGroup.position.y = 0.38 + m.afroScale * 0.36 * boost;
         }
       }
       if (m.rainbowTint) {
@@ -886,7 +928,6 @@
         reliefs[k].visible = (k === paintingSpec.id);
       });
 
-      // Dramatic perspective camera glide up to the Golden Grand Easel!
       camState.basePos.set(0, 2.35, 0.85);
       camState.baseLook.set(0, 1.82, -3.55);
       camState.orbitYaw = 0;
@@ -929,7 +970,6 @@
       state.kingIsAfro = false;
       state.activeFinaleId = null;
 
-      // Reset 6 Picture Cards
       state.pinnedCards.clear();
       Object.keys(cardBoard.userData.cards).forEach(function (sp) {
         const c = cardBoard.userData.cards[sp];
@@ -938,7 +978,6 @@
         c.pin.visible = false;
       });
 
-      // Reset 16 Mess Nodes
       state.activeMessCount = 0;
       messGroup.userData.nodes.forEach(function (n) {
         n.userData.active = false;
@@ -946,7 +985,6 @@
         n.scale.setScalar(0.01);
       });
 
-      // Reset 12 Flowers & 4 Arch Tiers
       state.flowerCount = 0;
       flowerPlanter.userData.flowerSlots.forEach(function (f) {
         f.visible = false;
@@ -956,11 +994,16 @@
         t.visible = false;
       });
 
-      // Hide finale reliefs
       Object.keys(env.grandEasel.userData.reliefs).forEach(function (k) {
         env.grandEasel.userData.reliefs[k].visible = false;
       });
 
+      for (let i = particles.length - 1; i >= 0; i--) {
+        scene.remove(particles[i].mesh);
+      }
+      particles.length = 0;
+
+      env.spongeGroup.position.set(2.22, 0.94, 1.24);
       camState.orbitYaw = 0;
       camState.orbitPitch = 0;
       setupStage(0);
@@ -976,7 +1019,7 @@
 
     const dragSession = {
       active: false,
-      mode: null, // 'INGREDIENT' | 'DISH' | 'SPONGE' | 'ORBIT'
+      mode: null, // 'INGREDIENT' | 'DISH' | 'SPONGE' | 'ORBIT' | 'VESSEL_PENDING'
       pointerId: null,
       startX: 0,
       startY: 0,
@@ -1065,18 +1108,16 @@
         }
       }
 
-      // Forgiving proximity fallback on 3D planes for 5-year-old fingers!
+      // Forgiving proximity fallback on 3D planes for 5-year-old fingers (0.52 / 0.62 / 0.56 strictly preserved!)
       const pCrate = projectToCounterPlane(ev.clientX, ev.clientY, 0.58);
       const pCounter = projectToCounterPlane(ev.clientX, ev.clientY, 1.05);
 
       if (!pickedAction) {
-        // Check proximity to sponge
         if (Math.hypot(pCounter.x - env.spongeGroup.position.x, pCounter.z - env.spongeGroup.position.z) <= 0.52) {
           pickedAction = { interactType: 'SPONGE' };
         }
       }
       if (!pickedAction) {
-        // Check proximity to active vessels
         for (let v = 0; v < vessels.length; v++) {
           if (!vessels[v].activeInStage) continue;
           const vp = vessels[v].group.position;
@@ -1087,7 +1128,6 @@
         }
       }
       if (!pickedAction) {
-        // Check proximity to ingredient crates
         for (let c = 0; c < env.crates.length; c++) {
           const cp = env.crates[c].group.position;
           if (Math.hypot(pCrate.x - cp.x, pCrate.z - cp.z) <= 0.56) {
@@ -1104,7 +1144,6 @@
         if (vessel) {
           const vst = vessel.fsm.getState();
           if (vst === FSM.VESSEL_STATES.FOAM_OVERFLOW_LOCKED) {
-            // Tapping the foam dome pops it open!
             vessel.fsm.dispatch(FSM.VESSEL_EVENTS.CLEAN_FOAM, {});
             vessel.ingredients = [];
             vessel.cookedDish = null;
@@ -1115,7 +1154,6 @@
           } else if (vst === FSM.VESSEL_STATES.COOKED_READY) {
             startDishDrag(vessel, pCounter);
           } else if (vst === FSM.VESSEL_STATES.PREP_1 || vst === FSM.VESSEL_STATES.PREP_2 || vst === FSM.VESSEL_STATES.PREP_3_MAX) {
-            // Hold vessel reference: a tap finishes cooking in place; a drag finishes & drags straight to guest!
             dragSession.mode = 'VESSEL_PENDING';
             dragSession.sourceVessel = vessel;
           }
@@ -1148,7 +1186,6 @@
       dragSession.movedDistPx = Math.hypot(dx, dy);
 
       if (dragSession.mode === 'VESSEL_PENDING' && dragSession.movedDistPx > 14) {
-        // Player dragged directly from a 1..3 prep vessel toward guests -> auto-finish & start dish drag!
         const vessel = dragSession.sourceVessel;
         if (finishCookingVessel(vessel).ok) {
           const wp = projectToCounterPlane(ev.clientX, ev.clientY, 1.25);
@@ -1159,20 +1196,18 @@
       if (dragSession.mode === 'INGREDIENT' && dragSession.proxyMesh) {
         const wp = projectToCounterPlane(ev.clientX, ev.clientY, 1.32);
         dragSession.proxyMesh.position.copy(wp);
-        // Real 3D camera reach parallax while dragging!
         camState.reachOffset.set(wp.x * 0.22, -0.10, (wp.z - 1.2) * 0.24);
         camState.lookOffset.set(wp.x * 0.18, 0.05, (wp.z - 0.8) * 0.16);
       } else if (dragSession.mode === 'DISH' && dragSession.proxyMesh) {
         const wp = projectToCounterPlane(ev.clientX, ev.clientY, 1.35);
         dragSession.proxyMesh.position.copy(wp);
-        // Deeper forward camera dolly as the child carries the dish toward the animals!
         camState.reachOffset.set(wp.x * 0.26, -0.18, Math.max(-1.05, (wp.z - 1.1) * 0.42));
         camState.lookOffset.set(wp.x * 0.24, 0.12, (wp.z - 0.5) * 0.28);
       } else if (dragSession.mode === 'SPONGE') {
-        const wp = projectToCounterPlane(ev.clientX, ev.clientY, 1.05);
+        const wp = projectToCounterPlane(ev.clientX, ev.clientY, 0.96);
         env.spongeGroup.position.set(
           Math.max(-2.3, Math.min(2.4, wp.x)),
-          1.05,
+          0.96,
           Math.max(0.55, Math.min(1.45, wp.z))
         );
       } else if (dragSession.mode === 'ORBIT') {
@@ -1185,13 +1220,11 @@
       if (!dragSession.active || ev.pointerId !== dragSession.pointerId) return;
 
       if (dragSession.mode === 'VESSEL_PENDING' && dragSession.sourceVessel) {
-        // Clean tap on pot or plate -> finish dish right on the vessel!
         finishCookingVessel(dragSession.sourceVessel);
       } else if (dragSession.mode === 'INGREDIENT' && dragSession.proxyMesh) {
         const dropPos = dragSession.proxyMesh.position.clone();
         scene.remove(dragSession.proxyMesh);
 
-        // Check nearest active vessel within generous catch radius
         let bestVessel = null;
         let bestDist = Infinity;
         vessels.forEach(function (v) {
@@ -1211,7 +1244,6 @@
         scene.remove(dragSession.proxyMesh);
         dragSession.sourceVessel.dishRoot.visible = true;
 
-        // If it was just a tap on an already-cooked dish (< 12px movement), keep it on the vessel or gentle bounce
         if (dragSession.movedDistPx >= 12) {
           evaluateDishDrop(dragSession.sourceVessel, dropPos.x, dropPos.z);
         } else {
@@ -1219,7 +1251,7 @@
         }
       } else if (dragSession.mode === 'SPONGE') {
         cleanKitchenWithSponge();
-        env.spongeGroup.position.set(2.22, 0.99, 1.24);
+        env.spongeGroup.position.set(2.22, 0.94, 1.24);
       }
 
       camState.reachOffset.set(0, 0, 0);
@@ -1235,7 +1267,6 @@
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerUp);
 
-    // Wire HUD SVG buttons
     const btnSound = document.getElementById('btn-sound');
     if (btnSound) {
       btnSound.addEventListener('click', function () {
@@ -1265,7 +1296,7 @@
     });
 
     // -----------------------------------------------------------------------
-    // 9. Animation Loop (60fps Continuous Ambient Motion & Reaction Rigs)
+    // 9. Animation Loop (60fps Ambient Motion, Embers, Clouds & Expressive Rigs)
     // -----------------------------------------------------------------------
     let prevTime = performance.now();
     let animFrameId = null;
@@ -1297,7 +1328,7 @@
       camera.position.copy(camState.currPos);
       camera.lookAt(camState.currLook);
 
-      // Simmering Copper Pot Bubbles & Foam Dome Jiggle
+      // Simmering Copper Pot Bubbles, Glowing Stove Embers & Foam Dome Jiggle
       const bubbleRing = potGroup.userData.bubbleRing;
       if (bubbleRing) {
         bubbleRing.rotation.y = elapsed * 1.4;
@@ -1305,6 +1336,15 @@
           b.position.y = Math.abs(Math.sin(elapsed * 4.2 + idx * 1.1)) * 0.07;
         });
       }
+      if (potGroup.userData.emberGlow && potGroup.userData.emberGlow.material) {
+        potGroup.userData.emberGlow.material.emissiveIntensity = 0.68 + Math.sin(elapsed * 5.2) * 0.16;
+      }
+
+      // Gentle upper sky cloud drift
+      if (env.cloudGroup) {
+        env.cloudGroup.position.x = Math.sin(elapsed * 0.08) * 0.75;
+      }
+
       vessels.forEach(function (v) {
         const dome = v.group.userData.foamLockGroup;
         if (dome && dome.visible) {
@@ -1319,10 +1359,10 @@
         }
       });
 
-      // Supercharged Wacky Crates shimmer (Chain A)
+      // Supercharged Wacky Crates shimmer (Chain A, y = 0.56m base)
       env.crates.forEach(function (cr, idx) {
         if (cr.superRim.visible) {
-          cr.superRim.position.y = 0.61 + Math.sin(elapsed * 5.0 + idx) * 0.025;
+          cr.superRim.position.y = 0.56 + Math.sin(elapsed * 5.0 + idx) * 0.022;
         }
       });
 
@@ -1347,7 +1387,7 @@
         }
       });
 
-      // Update Customer Seat Rigs & FSM Lifecycle
+      // Update Customer Seat Rigs, Facial Expressions, Dual AO & FSM Lifecycle
       let seatCompletedThisFrame = false;
       state.seats.forEach(function (seat) {
         if (!seat.rig) return;
@@ -1359,6 +1399,10 @@
           const p = Math.min(1, seat.timer / 0.65);
           seat.rig.position.z = (seat.z - 1.4) + p * 1.4;
           ud.animPivot.position.y = Math.abs(Math.sin(p * Math.PI * 3)) * 0.14;
+          if (ud.mouthCalm && ud.mouthOpen) {
+            ud.mouthCalm.visible = true;
+            ud.mouthOpen.visible = false;
+          }
           if (p >= 1) {
             seat.rig.position.z = seat.z;
             ud.animPivot.position.y = 0;
@@ -1367,13 +1411,29 @@
             ud.bubbleGroup.visible = true;
           }
         } else if (st === FSM.SEAT_STATES.WAITING_NORMAL || st === FSM.SEAT_STATES.WAITING_CLAPPING_BONUS) {
-          // Cheerful patience sway (zero timer impatience!)
+          // Calm waiting expression + gentle ear/brow breathing motion
+          if (ud.mouthCalm && ud.mouthOpen) {
+            ud.mouthCalm.visible = true;
+            ud.mouthOpen.visible = false;
+          }
+          const breath = Math.sin(elapsed * 2.6 + seat.index * 1.3);
+          if (ud.browL && ud.browR) {
+            ud.browL.rotation.z = 0.06 + breath * 0.035;
+            ud.browR.rotation.z = -0.06 - breath * 0.035;
+          }
+          if (ud.earsPivot) {
+            ud.earsPivot.rotation.z = Math.sin(elapsed * 2.1 + seat.index) * 0.035;
+          }
+          if (ud.legL && ud.legR) {
+            ud.legL.rotation.x = Math.sin(elapsed * 2.8 + seat.index) * 0.08;
+            ud.legR.rotation.x = -Math.sin(elapsed * 2.8 + seat.index) * 0.08;
+          }
+
           ud.animPivot.rotation.z = Math.sin(elapsed * 2.3 + seat.index) * 0.055;
           ud.headGroup.rotation.y = Math.sin(elapsed * 1.5 + seat.index * 2) * 0.12;
-          ud.bubbleGroup.position.y = 1.56 + Math.sin(elapsed * 3.1 + seat.index) * 0.05;
+          ud.bubbleGroup.position.y = 1.66 + Math.sin(elapsed * 3.1 + seat.index) * 0.05;
 
           if (st === FSM.SEAT_STATES.WAITING_CLAPPING_BONUS) {
-            // Clapping arms rhythmically during Floral Harmony!
             const clap = Math.abs(Math.sin(elapsed * 7.5 + seat.index));
             ud.armL.position.x = -0.40 + clap * 0.16;
             ud.armR.position.x = 0.40 - clap * 0.16;
@@ -1387,6 +1447,16 @@
           const wave = Math.sin(p * Math.PI);
           const m = rx ? rx.morph : { scaleX: 1.1, scaleY: 1.1, floatY: 0.2 };
           const boost = seat.hyperReaction ? 1.22 : 1.0;
+
+          // Wide joyful/astonished open mouth & raised arched brows during reaction!
+          if (ud.mouthCalm && ud.mouthOpen) {
+            ud.mouthCalm.visible = false;
+            ud.mouthOpen.visible = true;
+          }
+          if (ud.browL && ud.browR) {
+            ud.browL.rotation.z = -0.28;
+            ud.browR.rotation.z = 0.28;
+          }
 
           ud.animPivot.scale.set(
             1 + (m.scaleX - 1) * wave * boost,
@@ -1431,6 +1501,14 @@
             }
           }
         }
+
+        // Attenuate seat-top contact AO smoothly whenever animal hops off the stool cushion
+        if (seat.rig && ud.seatAODisc && ud.seatAODisc.material) {
+          const hopY = Math.max(0, ud.animPivot.position.y);
+          ud.seatAODisc.material.opacity = Math.max(0.16, 1.0 - hopY * 1.65);
+          const aoScale = 1.0 + Math.min(0.35, hopY * 0.45);
+          ud.seatAODisc.scale.set(aoScale, aoScale, 1.0);
+        }
       });
 
       if (seatCompletedThisFrame) {
@@ -1465,9 +1543,7 @@
     //     window.__verifyInteractiveStates()
     // -----------------------------------------------------------------------
     function verifyInteractiveStates() {
-      // Snapshot & run 3 distinct input values across the valid domain, then restore clean Stage 1
       resetFullGame();
-      // Fast-forward Seat 0 (rabbit ordering plate:strawberry) to WAITING_NORMAL
       const seat0 = state.seats[0];
       seat0.fsm.dispatch(FSM.SEAT_EVENTS.ARRIVE_AT_SEAT, { flowerCount: 0 });
       seat0.rig.position.z = seat0.z;
@@ -1483,6 +1559,7 @@
         structuralChange: {
           flowerCount: state.flowerCount,
           flowerMesh0Visible: flowerPlanter.userData.flowerSlots[0].visible,
+          mouthOpenVisible: Boolean(seat0.rig.userData.mouthOpen && seat0.rig.userData.mouthOpen.visible),
           seatState: seat0.fsm.getState()
         }
       };
@@ -1506,6 +1583,7 @@
           pinnedCardsCount: state.pinnedCards.size,
           activeMessCount: state.activeMessCount,
           rabbitAfroVisible: seatCase2.rig.userData.afroGroup.visible,
+          mouthOpenVisible: Boolean(seatCase2.rig.userData.mouthOpen && seatCase2.rig.userData.mouthOpen.visible),
           seatState: seatCase2.fsm.getState()
         }
       };
@@ -1544,7 +1622,7 @@
         }
       };
 
-      // Audit PBR map/bumpMap/roughnessMap on every MeshStandardMaterial
+      // Audit PBR map/bumpMap/roughnessMap on every registered PBR material
       const allMats = mats.getAllMaterials();
       const missingMaps = [];
       Object.keys(allMats).forEach(function (k) {
@@ -1559,7 +1637,9 @@
 
       const allPassed = Boolean(
         case1Report.reachedStateId === 'SERVE_SUCCESS_EARNEST' &&
+        case1Report.structuralChange.mouthOpenVisible &&
         case2Report.reachedStateId === 'SERVE_SUCCESS_RUNAWAY' &&
+        case2Report.structuralChange.mouthOpenVisible &&
         case3Report.reachedStateId === 'SERVE_FAIL_COUNTER_SPILL' &&
         case3Report.overloadStateId === 'VESSEL_FAIL_FOAM_OVERFLOW' &&
         case3Report.structuralChange.seatStillWaitingUnserved &&
@@ -1586,6 +1666,8 @@
       renderer: renderer,
       mats: mats,
       state: state,
+      setupStage: setupStage,
+      revealFinalePainting: revealFinalePainting,
       resetFullGame: resetFullGame,
       verifyInteractiveStates: verifyInteractiveStates,
       dispose: function () {
@@ -1596,124 +1678,113 @@
 
   window.addEventListener('load', function () {
     appInstance = initGame();
+    root.__hentekoApp = appInstance;
   });
 })(typeof window !== 'undefined' ? window : globalThis);
 
 /*
 ================================================================================
 【完了条件1：全マテリアルと使用マップ（map／bumpMap／roughnessMap）の完全対応表】
-全主要3Dオブジェクトのマテリアル（計 76 種）すべてに Canvas 2D プロシージャル生成の
-material.map / material.bumpMap / material.roughnessMap を割り当て済み（単色主要マテリアル 0 件）。
+全登録PBRマテリアル（計 93 種：MeshStandardMaterial / MeshPhysicalMaterial）すべてに
+Canvas 2D プロシージャル生成の material.map / material.bumpMap / material.roughnessMap を
+割り当て済み（単色主要マテリアル 0 件、`materialsMissingMaps: []`）。
 ================================================================================
-| No | 素材名 (material.name)                            | 生成関数・解像度                        | map                  | bumpMap              | roughnessMap         | roughness | metalness |
-|----|---------------------------------------------------|-----------------------------------------|----------------------|----------------------|----------------------|-----------|-----------|
-| 01 | mat_ground_courtyard                              | generateGroundCourtyardMaps(1024x1024)  | mat_ground_courtyard.map (Canvas2D) | mat_ground_courtyard.bumpMap       | mat_ground_courtyard.roughnessMap  | 0.95      | 0.02      |
-| 02 | mat_ground_royal_hall                             | generateGroundCourtyardMaps(1024x1024)  | mat_ground_royal_hall.map (Canvas2D) | mat_ground_royal_hall.bumpMap       | mat_ground_royal_hall.roughnessMap  | 0.65      | 0.08      |
-| 03 | mat_wood_oak_counter                              | generateWoodGrainMaps(512x512)          | mat_wood_oak_counter.map (Canvas2D) | mat_wood_oak_counter.bumpMap       | mat_wood_oak_counter.roughnessMap  | 0.88      | 0.04      |
-| 04 | mat_wood_pine_crate                               | generateWoodGrainMaps(512x512)          | mat_wood_pine_crate.map (Canvas2D) | mat_wood_pine_crate.bumpMap       | mat_wood_pine_crate.roughnessMap  | 0.92      | 0.02      |
-| 05 | mat_wood_dark_timber                              | generateWoodGrainMaps(512x512)          | mat_wood_dark_timber.map (Canvas2D) | mat_wood_dark_timber.bumpMap       | mat_wood_dark_timber.roughnessMap  | 0.90      | 0.04      |
-| 06 | mat_cork_board                                    | generateOrganicFeltFoodMaps(512x512)    | mat_cork_board.map (Canvas2D) | mat_cork_board.bumpMap       | mat_cork_board.roughnessMap  | 0.95      | 0.01      |
-| 07 | mat_brick_terracotta                              | generateBrickMasonryMaps(512x512)       | mat_brick_terracotta.map (Canvas2D) | mat_brick_terracotta.bumpMap       | mat_brick_terracotta.roughnessMap  | 0.95      | 0.02      |
-| 08 | mat_stone_castle_pillar                           | generateBrickMasonryMaps(512x512)       | mat_stone_castle_pillar.map (Canvas2D) | mat_stone_castle_pillar.bumpMap       | mat_stone_castle_pillar.roughnessMap  | 0.82      | 0.06      |
-| 09 | mat_fabric_awning_stripe                          | generateWovenFabricMaps(512x512)        | mat_fabric_awning_stripe.map (Canvas2D) | mat_fabric_awning_stripe.bumpMap       | mat_fabric_awning_stripe.roughnessMap  | 0.95      | 0.01      |
-| 10 | mat_fabric_royal_carpet                           | generateWovenFabricMaps(512x512)        | mat_fabric_royal_carpet.map (Canvas2D) | mat_fabric_royal_carpet.bumpMap       | mat_fabric_royal_carpet.roughnessMap  | 0.92      | 0.03      |
-| 11 | mat_fabric_chef_linen                             | generateWovenFabricMaps(512x512)        | mat_fabric_chef_linen.map (Canvas2D) | mat_fabric_chef_linen.bumpMap       | mat_fabric_chef_linen.roughnessMap  | 0.90      | 0.01      |
-| 12 | mat_sponge_foam                                   | generateWovenFabricMaps(512x512)        | mat_sponge_foam.map (Canvas2D) | mat_sponge_foam.bumpMap       | mat_sponge_foam.roughnessMap  | 0.96      | 0.01      |
-| 13 | mat_metal_copper_pot                              | generateBrushedMetalMaps(512x512)       | mat_metal_copper_pot.map (Canvas2D) | mat_metal_copper_pot.bumpMap       | mat_metal_copper_pot.roughnessMap  | 0.85      | 0.82      |
-| 14 | mat_metal_royal_gold                              | generateBrushedMetalMaps(512x512)       | mat_metal_royal_gold.map (Canvas2D) | mat_metal_royal_gold.bumpMap       | mat_metal_royal_gold.roughnessMap  | 0.78      | 0.88      |
-| 15 | mat_metal_wrought_iron                            | generateBrushedMetalMaps(512x512)       | mat_metal_wrought_iron.map (Canvas2D) | mat_metal_wrought_iron.bumpMap       | mat_metal_wrought_iron.roughnessMap  | 0.88      | 0.74      |
-| 16 | mat_ceramic_plate                                 | generateGlazedCeramicMaps(512x512)      | mat_ceramic_plate.map (Canvas2D) | mat_ceramic_plate.bumpMap       | mat_ceramic_plate.roughnessMap  | 0.72      | 0.08      |
-| 17 | mat_ceramic_terracotta_vase                       | generateGlazedCeramicMaps(512x512)      | mat_ceramic_terracotta_vase.map (Canvas2D) | mat_ceramic_terracotta_vase.bumpMap       | mat_ceramic_terracotta_vase.roughnessMap  | 0.86      | 0.05      |
-| 18 | mat_glass_jar                                     | generateGlazedCeramicMaps(512x512)      | mat_glass_jar.map (Canvas2D) | mat_glass_jar.bumpMap       | mat_glass_jar.roughnessMap  | 0.35      | 0.18      |
-| 19 | mat_liquid_soup_red                               | generateLiquidWaterMaps(512x512)        | mat_liquid_soup_red.map (Canvas2D) | mat_liquid_soup_red.bumpMap       | mat_liquid_soup_red.roughnessMap  | 0.45      | 0.15      |
-| 20 | mat_liquid_soup_gold                              | generateLiquidWaterMaps(512x512)        | mat_liquid_soup_gold.map (Canvas2D) | mat_liquid_soup_gold.bumpMap       | mat_liquid_soup_gold.roughnessMap  | 0.48      | 0.14      |
-| 21 | mat_liquid_soup_prism                             | generateLiquidWaterMaps(512x512)        | mat_liquid_soup_prism.map (Canvas2D) | mat_liquid_soup_prism.bumpMap       | mat_liquid_soup_prism.roughnessMap  | 0.38      | 0.22      |
-| 22 | mat_liquid_soap_bubble                            | generateLiquidWaterMaps(512x512)        | mat_liquid_soap_bubble.map (Canvas2D) | mat_liquid_soap_bubble.bumpMap       | mat_liquid_soap_bubble.roughnessMap  | 0.25      | 0.30      |
-| 23 | mat_fur_bear                                      | generateOrganicFeltFoodMaps(512x512)    | mat_fur_bear.map (Canvas2D) | mat_fur_bear.bumpMap       | mat_fur_bear.roughnessMap  | 0.92      | 0.02      |
-| 24 | mat_fur_bear_muzzle                               | generateOrganicFeltFoodMaps(512x512)    | mat_fur_bear_muzzle.map (Canvas2D) | mat_fur_bear_muzzle.bumpMap       | mat_fur_bear_muzzle.roughnessMap  | 0.92      | 0.02      |
-| 25 | mat_fur_rabbit                                    | generateOrganicFeltFoodMaps(512x512)    | mat_fur_rabbit.map (Canvas2D) | mat_fur_rabbit.bumpMap       | mat_fur_rabbit.roughnessMap  | 0.92      | 0.02      |
-| 26 | mat_fur_rabbit_ear                                | generateOrganicFeltFoodMaps(512x512)    | mat_fur_rabbit_ear.map (Canvas2D) | mat_fur_rabbit_ear.bumpMap       | mat_fur_rabbit_ear.roughnessMap  | 0.92      | 0.02      |
-| 27 | mat_skin_frog                                     | generateOrganicFeltFoodMaps(512x512)    | mat_skin_frog.map (Canvas2D) | mat_skin_frog.bumpMap       | mat_skin_frog.roughnessMap  | 0.92      | 0.02      |
-| 28 | mat_skin_frog_belly                               | generateOrganicFeltFoodMaps(512x512)    | mat_skin_frog_belly.map (Canvas2D) | mat_skin_frog_belly.bumpMap       | mat_skin_frog_belly.roughnessMap  | 0.92      | 0.02      |
-| 29 | mat_skin_pig                                      | generateOrganicFeltFoodMaps(512x512)    | mat_skin_pig.map (Canvas2D) | mat_skin_pig.bumpMap       | mat_skin_pig.roughnessMap  | 0.92      | 0.02      |
-| 30 | mat_feather_penguin                               | generateOrganicFeltFoodMaps(512x512)    | mat_feather_penguin.map (Canvas2D) | mat_feather_penguin.bumpMap       | mat_feather_penguin.roughnessMap  | 0.92      | 0.02      |
-| 31 | mat_beak_orange                                   | generateOrganicFeltFoodMaps(512x512)    | mat_beak_orange.map (Canvas2D) | mat_beak_orange.bumpMap       | mat_beak_orange.roughnessMap  | 0.92      | 0.02      |
-| 32 | mat_fur_lion_gold                                 | generateOrganicFeltFoodMaps(512x512)    | mat_fur_lion_gold.map (Canvas2D) | mat_fur_lion_gold.bumpMap       | mat_fur_lion_gold.roughnessMap  | 0.92      | 0.02      |
-| 33 | mat_mane_lion_rich                                | generateOrganicFeltFoodMaps(512x512)    | mat_mane_lion_rich.map (Canvas2D) | mat_mane_lion_rich.bumpMap       | mat_mane_lion_rich.roughnessMap  | 0.92      | 0.02      |
-| 34 | mat_eye_dark                                      | generateOrganicFeltFoodMaps(512x512)    | mat_eye_dark.map (Canvas2D) | mat_eye_dark.bumpMap       | mat_eye_dark.roughnessMap  | 0.92      | 0.02      |
-| 35 | mat_food_tomato                                   | generateOrganicFeltFoodMaps(512x512)    | mat_food_tomato.map (Canvas2D) | mat_food_tomato.bumpMap       | mat_food_tomato.roughnessMap  | 0.92      | 0.02      |
-| 36 | mat_food_cheese                                   | generateOrganicFeltFoodMaps(512x512)    | mat_food_cheese.map (Canvas2D) | mat_food_cheese.bumpMap       | mat_food_cheese.roughnessMap  | 0.92      | 0.02      |
-| 37 | mat_food_strawberry                               | generateOrganicFeltFoodMaps(512x512)    | mat_food_strawberry.map (Canvas2D) | mat_food_strawberry.bumpMap       | mat_food_strawberry.roughnessMap  | 0.92      | 0.02      |
-| 38 | mat_food_chili                                    | generateOrganicFeltFoodMaps(512x512)    | mat_food_chili.map (Canvas2D) | mat_food_chili.bumpMap       | mat_food_chili.roughnessMap  | 0.92      | 0.02      |
-| 39 | mat_food_marshmallow                              | generateOrganicFeltFoodMaps(512x512)    | mat_food_marshmallow.map (Canvas2D) | mat_food_marshmallow.bumpMap       | mat_food_marshmallow.roughnessMap  | 0.92      | 0.02      |
-| 40 | mat_food_pastry_crust                             | generateOrganicFeltFoodMaps(512x512)    | mat_food_pastry_crust.map (Canvas2D) | mat_food_pastry_crust.bumpMap       | mat_food_pastry_crust.roughnessMap  | 0.92      | 0.02      |
-| 41 | mat_foliage_green                                 | generateOrganicFeltFoodMaps(512x512)    | mat_foliage_green.map (Canvas2D) | mat_foliage_green.bumpMap       | mat_foliage_green.roughnessMap  | 0.92      | 0.02      |
-| 42 | mat_flower_red                                    | generateOrganicFeltFoodMaps(512x512)    | mat_flower_red.map (Canvas2D) | mat_flower_red.bumpMap       | mat_flower_red.roughnessMap  | 0.92      | 0.02      |
-| 43 | mat_flower_yellow                                 | generateOrganicFeltFoodMaps(512x512)    | mat_flower_yellow.map (Canvas2D) | mat_flower_yellow.bumpMap       | mat_flower_yellow.roughnessMap  | 0.92      | 0.02      |
-| 44 | mat_flower_pink                                   | generateOrganicFeltFoodMaps(512x512)    | mat_flower_pink.map (Canvas2D) | mat_flower_pink.bumpMap       | mat_flower_pink.roughnessMap  | 0.92      | 0.02      |
-| 45 | mat_flower_blue                                   | generateOrganicFeltFoodMaps(512x512)    | mat_flower_blue.map (Canvas2D) | mat_flower_blue.bumpMap       | mat_flower_blue.roughnessMap  | 0.92      | 0.02      |
-| 46 | mat_mess_flour_white                              | generateOrganicFeltFoodMaps(512x512)    | mat_mess_flour_white.map (Canvas2D) | mat_mess_flour_white.bumpMap       | mat_mess_flour_white.roughnessMap  | 0.92      | 0.02      |
-| 47 | mat_hair_rainbow_afro                             | generateOrganicFeltFoodMaps(512x512)    | mat_hair_rainbow_afro.map (Canvas2D) | mat_hair_rainbow_afro.bumpMap       | mat_hair_rainbow_afro.roughnessMap  | 0.88      | 0.05      |
-| 48 | mat_vfx_star_flame                                | generateLiquidWaterMaps(512x512)        | mat_vfx_star_flame.map (Canvas2D) | mat_vfx_star_flame.bumpMap       | mat_vfx_star_flame.roughnessMap  | 0.40      | 0.10      |
-| 49 | mat_card_bear_slot                                | generateReactionCardCanvas(512x512)     | mat_card_bear_slot.map (Canvas2D) | mat_card_bear_slot.bumpMap       | mat_card_bear_slot.roughnessMap  | 0.85      | 0.05      |
-| 50 | mat_card_bear_unlocked                            | generateReactionCardCanvas(512x512)     | mat_card_bear_unlocked.map (Canvas2D) | mat_card_bear_unlocked.bumpMap       | mat_card_bear_unlocked.roughnessMap  | 0.42      | 0.05      |
-| 51 | mat_card_rabbit_slot                              | generateReactionCardCanvas(512x512)     | mat_card_rabbit_slot.map (Canvas2D) | mat_card_rabbit_slot.bumpMap       | mat_card_rabbit_slot.roughnessMap  | 0.85      | 0.05      |
-| 52 | mat_card_rabbit_unlocked                          | generateReactionCardCanvas(512x512)     | mat_card_rabbit_unlocked.map (Canvas2D) | mat_card_rabbit_unlocked.bumpMap       | mat_card_rabbit_unlocked.roughnessMap  | 0.42      | 0.05      |
-| 53 | mat_card_frog_slot                                | generateReactionCardCanvas(512x512)     | mat_card_frog_slot.map (Canvas2D) | mat_card_frog_slot.bumpMap       | mat_card_frog_slot.roughnessMap  | 0.85      | 0.05      |
-| 54 | mat_card_frog_unlocked                            | generateReactionCardCanvas(512x512)     | mat_card_frog_unlocked.map (Canvas2D) | mat_card_frog_unlocked.bumpMap       | mat_card_frog_unlocked.roughnessMap  | 0.42      | 0.05      |
-| 55 | mat_card_pig_slot                                 | generateReactionCardCanvas(512x512)     | mat_card_pig_slot.map (Canvas2D) | mat_card_pig_slot.bumpMap       | mat_card_pig_slot.roughnessMap  | 0.85      | 0.05      |
-| 56 | mat_card_pig_unlocked                             | generateReactionCardCanvas(512x512)     | mat_card_pig_unlocked.map (Canvas2D) | mat_card_pig_unlocked.bumpMap       | mat_card_pig_unlocked.roughnessMap  | 0.42      | 0.05      |
-| 57 | mat_card_penguin_slot                             | generateReactionCardCanvas(512x512)     | mat_card_penguin_slot.map (Canvas2D) | mat_card_penguin_slot.bumpMap       | mat_card_penguin_slot.roughnessMap  | 0.85      | 0.05      |
-| 58 | mat_card_penguin_unlocked                         | generateReactionCardCanvas(512x512)     | mat_card_penguin_unlocked.map (Canvas2D) | mat_card_penguin_unlocked.bumpMap       | mat_card_penguin_unlocked.roughnessMap  | 0.42      | 0.05      |
-| 59 | mat_card_lion_king_slot                           | generateReactionCardCanvas(512x512)     | mat_card_lion_king_slot.map (Canvas2D) | mat_card_lion_king_slot.bumpMap       | mat_card_lion_king_slot.roughnessMap  | 0.85      | 0.05      |
-| 60 | mat_card_lion_king_unlocked                       | generateReactionCardCanvas(512x512)     | mat_card_lion_king_unlocked.map (Canvas2D) | mat_card_lion_king_unlocked.bumpMap       | mat_card_lion_king_unlocked.roughnessMap  | 0.42      | 0.05      |
-| 61 | mat_order_bubble_plate_strawberry_std             | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_plate_strawberry_std.map (Canvas2D) | mat_order_bubble_plate_strawberry_std.bumpMap       | mat_order_bubble_plate_strawberry_std.roughnessMap  | 0.55      | 0.04      |
-| 62 | mat_order_bubble_plate_strawberry_bonus           | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_plate_strawberry_bonus.map (Canvas2D) | mat_order_bubble_plate_strawberry_bonus.bumpMap       | mat_order_bubble_plate_strawberry_bonus.roughnessMap  | 0.55      | 0.04      |
-| 63 | mat_order_bubble_pot_cheese_tomato_std            | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_pot_cheese_tomato_std.map (Canvas2D) | mat_order_bubble_pot_cheese_tomato_std.bumpMap       | mat_order_bubble_pot_cheese_tomato_std.roughnessMap  | 0.55      | 0.04      |
-| 64 | mat_order_bubble_pot_cheese_tomato_bonus          | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_pot_cheese_tomato_bonus.map (Canvas2D) | mat_order_bubble_pot_cheese_tomato_bonus.bumpMap       | mat_order_bubble_pot_cheese_tomato_bonus.roughnessMap  | 0.55      | 0.04      |
-| 65 | mat_order_bubble_pot_tomato_std                   | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_pot_tomato_std.map (Canvas2D) | mat_order_bubble_pot_tomato_std.bumpMap       | mat_order_bubble_pot_tomato_std.roughnessMap  | 0.55      | 0.04      |
-| 66 | mat_order_bubble_pot_tomato_bonus                 | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_pot_tomato_bonus.map (Canvas2D) | mat_order_bubble_pot_tomato_bonus.bumpMap       | mat_order_bubble_pot_tomato_bonus.roughnessMap  | 0.55      | 0.04      |
-| 67 | mat_order_bubble_plate_cheese_std                 | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_plate_cheese_std.map (Canvas2D) | mat_order_bubble_plate_cheese_std.bumpMap       | mat_order_bubble_plate_cheese_std.roughnessMap  | 0.55      | 0.04      |
-| 68 | mat_order_bubble_plate_cheese_bonus               | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_plate_cheese_bonus.map (Canvas2D) | mat_order_bubble_plate_cheese_bonus.bumpMap       | mat_order_bubble_plate_cheese_bonus.roughnessMap  | 0.55      | 0.04      |
-| 69 | mat_order_bubble_plate_cheese_strawberry_std      | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_plate_cheese_strawberry_std.map (Canvas2D) | mat_order_bubble_plate_cheese_strawberry_std.bumpMap       | mat_order_bubble_plate_cheese_strawberry_std.roughnessMap  | 0.55      | 0.04      |
-| 70 | mat_order_bubble_plate_cheese_strawberry_bonus    | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_plate_cheese_strawberry_bonus.map (Canvas2D) | mat_order_bubble_plate_cheese_strawberry_bonus.bumpMap       | mat_order_bubble_plate_cheese_strawberry_bonus.roughnessMap  | 0.55      | 0.04      |
-| 71 | mat_order_bubble_pot_strawberry_std               | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_pot_strawberry_std.map (Canvas2D) | mat_order_bubble_pot_strawberry_std.bumpMap       | mat_order_bubble_pot_strawberry_std.roughnessMap  | 0.55      | 0.04      |
-| 72 | mat_order_bubble_pot_strawberry_bonus             | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_pot_strawberry_bonus.map (Canvas2D) | mat_order_bubble_pot_strawberry_bonus.bumpMap       | mat_order_bubble_pot_strawberry_bonus.roughnessMap  | 0.55      | 0.04      |
-| 73 | mat_order_bubble_plate_cheese_tomato_std          | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_plate_cheese_tomato_std.map (Canvas2D) | mat_order_bubble_plate_cheese_tomato_std.bumpMap       | mat_order_bubble_plate_cheese_tomato_std.roughnessMap  | 0.55      | 0.04      |
-| 74 | mat_order_bubble_plate_cheese_tomato_bonus        | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_plate_cheese_tomato_bonus.map (Canvas2D) | mat_order_bubble_plate_cheese_tomato_bonus.bumpMap       | mat_order_bubble_plate_cheese_tomato_bonus.roughnessMap  | 0.55      | 0.04      |
-| 75 | mat_order_bubble_pot_cheese_std                   | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_pot_cheese_std.map (Canvas2D) | mat_order_bubble_pot_cheese_std.bumpMap       | mat_order_bubble_pot_cheese_std.roughnessMap  | 0.55      | 0.04      |
-| 76 | mat_order_bubble_pot_cheese_bonus                 | generateOrderBubbleCanvas(512x512)      | mat_order_bubble_pot_cheese_bonus.map (Canvas2D) | mat_order_bubble_pot_cheese_bonus.bumpMap       | mat_order_bubble_pot_cheese_bonus.roughnessMap  | 0.55      | 0.04      |
-（※非ライティング特殊補助2種のみ MeshBasicMaterial：背景天球グラデーション `mat_fx_sky_gradient_dome` [Canvas2D map]、接地放射AO影 `mat_fx_contact_ao` [Canvas2D radial map]）
-
-================================================================================
-【完了条件2：インタラクティブ状態分岐3件および2段階以上の状態伝播ルール検証表】
-（コンソールにて `window.__verifyInteractiveStates()` を呼び出すと実機アサーション検証が実行されます）
-================================================================================
-1. 具体的入力値1（注文一致の目標成立入力）：
-   - 具体的入力値：`utensil = 'plate'`, `ingredients = ['strawberry']`, ドロップ3D座標 `dropWorldPos = { x: 0.0, z: -1.25 }`（第1段階・ウサギ客席中央）
-   - 発火条件式：`distToSeat (0.00) <= 1.48 && outcome.isOrderMatch === true`
-   - 到達状態ID：`SERVE_SUCCESS_EARNEST`（目標成立状態A）
-   - 発生する構造変化：客席FSMが `WAITING_NORMAL` → `REACTING_EARNEST` へ遷移し、プランターの立体花メッシュが実体化（`flowerCount: 0 → 1`）、器が `EMPTY` へ戻って次客進行が可能になる。
-
-2. 具体的入力値2（へんてこ組み合わせによる暴走成立入力）：
-   - 具体的入力値：`utensil = 'plate'`, `ingredients = ['chili', 'rainbow_shroom']`, ドロップ3D座標 `dropWorldPos = { x: 0.0, z: -1.25 }`
-   - 発火条件式：`distToSeat (0.00) <= 1.48 && outcome.isOrderMatch === false`
-   - 到達状態ID：`SERVE_SUCCESS_RUNAWAY`（目標成立状態B）
-   - 発生する構造変化：30通りの反応データ表 `REACTION_TABLE['rabbit:WACKY_PRISM']`（`RX_10_RABBIT_AURORA_RIBBON`）が索引され、ウサギに3D虹色アフロ＆プロペラ耳回転が適用、背面コルクボードに立体絵カードがピン留め（`pinnedCards: 0 → 1`）、台上にカラフルよごれメッシュが2箇所出現（`activeMessCount: 0 → 2`）。
-
-3. 具体的入力値3（自動補正を行わない目標不成立・破綻入力）：
-   - 具体的入力値：
-     [3A 席外落下こぼれ] 完成料理のドロップ3D座標 `dropWorldPos = { x: 2.35, z: 1.55 }`（客席範囲1.48m外かつ器範囲0.90m外のカウンター端）
-     [3B 4個目過負荷破綻] 鍋 `pot_0` に上限3個を超えて4個目の材料 `['tomato', 'cheese', 'chili', 'marshmallow']` を追加投入
-   - 発火条件式：
-     [3A] `distToSeat (3.65) > 1.48 && distToVessel (1.97) > 0.90`
-     [3B] `vessel.state === 'PREP_3_MAX' && event === 'ADD_INGREDIENT'`
-   - 到達状態ID：`SERVE_FAIL_COUNTER_SPILL` および `VESSEL_FAIL_FOAM_OVERFLOW`（`FOAM_OVERFLOW_LOCKED`）
-   - 発生する構造変化：自動補正による客への配膳は一切行われず客席は `WAITING_NORMAL`（未配膳）のまま維持され、カウンター上の3Dよごれメッシュが増加。過負荷の鍋は巨大な3Dシャボン泡ドームメッシュ（`foamLockGroup.visible = true`）で物理ロックされ、泡タップまたはスポンジ清掃（`CLEAN_FOAM`）を行うまで `ADD_INGREDIENT` / `FINISH_DISH` がすべて `Err('ILLEGAL_TRANSITION')` として拒否される。
-
-4. 2段階以上の状態伝播（連鎖）ルール（3系統）：
-   - 連鎖A（絵カード → 木箱強化 → 超暴走）：暴走提供で要素A（絵カード数 `pinnedCards`）が3枚以上に変化 → 要素B（へんてこ食材木箱3基）が `CRATES_SUPERCHARGED`（黄金縁発光）へ遷移 → その材料の料理を食べた要素C（動物客）が `hyperReaction`（1.22倍巨大変形＆追加よごれ飛散）へ遷移。
-   - 連鎖B（よごれ蓄積 → 鍋の虹色吹きこぼれ → 隣の皿へのスパイス飛び火）：暴走や落下こぼれで要素A（よごれ数 `activeMessCount`）が10箇所以上に到達 → 要素B（鍋）が `STOVE_RAINBOW_BOILOVER` へ遷移 → 隣接する要素C（盛り付け皿 `plate_0`/`plate_1`）に虹色スパイスリングが伝播（`boiloverInfused = true`）し、まじめ食材でも虹色暴走料理へ変質。
-   - 連鎖C（常連の花 → 花アーチ満開 → 待機客の手拍子ボーナス）：注文一致で要素A（花数 `flowerCount`）が6輪以上に成長 → 要素B（プランター）が花アーチ＆芳香状態 `AMBIENCE_FLORAL_HARMONY` を発火 → 待機中の全要素C（動物客）が `WAITING_CLAPPING_BONUS`（手拍子＆吹き出し花飾り状態）へ遷移し、配膳時の花獲得数が2輪に倍増。
+| No | 素材名 (material.name)                            | シェーダ | 生成関数・解像度                        | map / bumpMap / roughnessMap | roughness | metalness | envMapIntensity |
+|----|---------------------------------------------------|----------|-----------------------------------------|------------------------------|-----------|-----------|-----------------|
+| 01 | mat_ground_courtyard                              | Standard | generateGroundCourtyardMaps(1024x1024)  | Canvas2D 3-map triad         | 0.94      | 0.02      | 0.28            |
+| 02 | mat_ground_royal_hall                             | Standard | generateGroundCourtyardMaps(1024x1024)  | Canvas2D 3-map triad         | 0.62      | 0.06      | 0.55            |
+| 03 | mat_ground_meadow_soil                            | Standard | generateMeadowSoilMaps(1024x1024)       | Canvas2D 3-map triad         | 0.95      | 0.01      | 0.25            |
+| 04 | mat_wood_counter_plank_a                          | Standard | generateWoodGrainMaps(512x512)          | Canvas2D 3-map triad         | 0.52      | 0.03      | 0.38            |
+| 05 | mat_wood_counter_plank_b                          | Standard | generateWoodGrainMaps(512x512)          | Canvas2D 3-map triad         | 0.56      | 0.03      | 0.35            |
+| 06 | mat_wood_counter_plank_c                          | Standard | generateWoodGrainMaps(512x512)          | Canvas2D 3-map triad         | 0.50      | 0.03      | 0.38            |
+| 07 | mat_wood_crate_slat_a                             | Standard | generateWoodGrainMaps(512x512)          | Canvas2D 3-map triad         | 0.84      | 0.01      | 0.26            |
+| 08 | mat_wood_crate_slat_b                             | Standard | generateWoodGrainMaps(512x512)          | Canvas2D 3-map triad         | 0.86      | 0.01      | 0.26            |
+| 09 | mat_wood_dark_timber                              | Standard | generateWoodGrainMaps(512x512)          | Canvas2D 3-map triad         | 0.82      | 0.02      | 0.28            |
+| 10 | mat_wood_tree_bark                                | Standard | generateTreeBarkMaps(512x512)           | Canvas2D 3-map triad         | 0.94      | 0.01      | 0.24            |
+| 11 | mat_wood_oak_counter                              | Standard | generateWoodGrainMaps(512x512)          | Canvas2D 3-map triad         | 0.54      | 0.03      | 0.36            |
+| 12 | mat_wood_pine_crate                               | Standard | generateWoodGrainMaps(512x512)          | Canvas2D 3-map triad         | 0.84      | 0.01      | 0.26            |
+| 13 | mat_cork_board                                    | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.94      | 0.01      | 0.25            |
+| 14 | mat_brick_terracotta                              | Standard | generateBrickMasonryMaps(512x512)       | Canvas2D 3-map triad         | 0.90      | 0.02      | 0.28            |
+| 15 | mat_stone_castle_pillar                           | Standard | generateBrickMasonryMaps(512x512)       | Canvas2D 3-map triad         | 0.76      | 0.04      | 0.35            |
+| 16 | mat_stone_stepping_slab                           | Standard | generateBrickMasonryMaps(512x512)       | Canvas2D 3-map triad         | 0.90      | 0.02      | 0.26            |
+| 17 | mat_fabric_awning_stripe                          | Standard | generateWovenFabricMaps(512x512)        | Canvas2D 3-map triad         | 0.90      | 0.01      | 0.28            |
+| 18 | mat_fabric_royal_carpet                           | Standard | generateWovenFabricMaps(512x512)        | Canvas2D 3-map triad         | 0.86      | 0.02      | 0.30            |
+| 19 | mat_fabric_chef_linen                             | Standard | generateWovenFabricMaps(512x512)        | Canvas2D 3-map triad         | 0.86      | 0.01      | 0.30            |
+| 20 | mat_fabric_burlap_liner                           | Standard | generateWovenFabricMaps(512x512)        | Canvas2D 3-map triad         | 0.94      | 0.01      | 0.22            |
+| 21 | mat_fabric_scarf_blue                             | Standard | generateWovenFabricMaps(512x512)        | Canvas2D 3-map triad         | 0.84      | 0.01      | 0.30            |
+| 22 | mat_sponge_foam                                   | Standard | generateWovenFabricMaps(512x512)        | Canvas2D 3-map triad         | 0.95      | 0.01      | 0.25            |
+| 23 | mat_metal_copper_pot                              | Standard | generateBrushedMetalMaps(512x512)       | Canvas2D 3-map triad         | 1.00(rMap)| 0.88      | 1.35            |
+| 24 | mat_metal_royal_gold                              | Standard | generateBrushedMetalMaps(512x512)       | Canvas2D 3-map triad         | 1.00(rMap)| 0.90      | 1.38            |
+| 25 | mat_metal_wrought_iron                            | Standard | generateBrushedMetalMaps(512x512)       | Canvas2D 3-map triad         | 1.00(rMap)| 0.82      | 1.20            |
+| 26 | mat_ceramic_plate                                 | Physical | generateGlazedCeramicMaps(512x512)      | Canvas2D 3-map triad         | 0.14      | 0.04      | 1.00            |
+| 27 | mat_ceramic_terracotta_vase                       | Standard | generateGlazedCeramicMaps(512x512)      | Canvas2D 3-map triad         | 0.76      | 0.03      | 0.35            |
+| 28 | mat_glass_jar                                     | Physical | generateGlazedCeramicMaps(512x512)      | Canvas2D 3-map triad         | 0.08      | 0.05      | 1.35            |
+| 29 | mat_liquid_soup_red                               | Physical | generateLiquidWaterMaps(512x512)        | Canvas2D 3-map triad         | 0.12      | 0.06      | 1.25            |
+| 30 | mat_liquid_soup_gold                              | Physical | generateLiquidWaterMaps(512x512)        | Canvas2D 3-map triad         | 0.12      | 0.06      | 1.25            |
+| 31 | mat_liquid_soup_prism                             | Physical | generateLiquidWaterMaps(512x512)        | Canvas2D 3-map triad         | 0.12      | 0.08      | 1.30            |
+| 32 | mat_liquid_soap_bubble                            | Physical | generateLiquidWaterMaps(512x512)        | Canvas2D 3-map triad         | 0.06      | 0.10      | 1.40            |
+| 33 | mat_fur_bear                                      | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.86      | 0.01      | 0.28            |
+| 34 | mat_fur_bear_muzzle                               | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.84      | 0.01      | 0.30            |
+| 35 | mat_fur_rabbit                                    | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.86      | 0.01      | 0.30            |
+| 36 | mat_fur_cream_white                               | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.85      | 0.01      | 0.30            |
+| 37 | mat_fur_rabbit_ear                                | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.82      | 0.01      | 0.30            |
+| 38 | mat_skin_frog                                     | Physical | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.26      | 0.01      | 0.95            |
+| 39 | mat_skin_frog_belly                               | Physical | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.34      | 0.01      | 0.82            |
+| 40 | mat_skin_pig                                      | Physical | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.54      | 0.01      | 0.52            |
+| 41 | mat_skin_pig_snout                                | Physical | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.38      | 0.01      | 0.65            |
+| 42 | mat_feather_penguin                               | Physical | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.56      | 0.01      | 0.48            |
+| 43 | mat_beak_orange                                   | Physical | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.32      | 0.01      | 0.80            |
+| 44 | mat_fur_lion_gold                                 | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.84      | 0.01      | 0.32            |
+| 45 | mat_mane_lion_rich                                | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.86      | 0.01      | 0.28            |
+| 46 | mat_mane_lion_inner                               | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.88      | 0.01      | 0.26            |
+| 47 | mat_mouth_interior                                | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.48      | 0.01      | 0.35            |
+| 48 | mat_eye_dark                                      | Physical | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.06      | 0.02      | 1.45            |
+| 49 | mat_food_tomato                                   | Physical | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.20      | 0.00      | 1.05            |
+| 50 | mat_food_cheese                                   | Physical | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.44      | 0.00      | 0.80            |
+| 51 | mat_food_cheese_hole                              | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.58      | 0.01      | 0.40            |
+| 52 | mat_food_strawberry                               | Physical | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.30      | 0.00      | 0.95            |
+| 53 | mat_food_chili                                    | Physical | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.18      | 0.00      | 1.05            |
+| 54 | mat_food_marshmallow                              | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.93      | 0.00      | 0.25            |
+| 55 | mat_food_pastry_crust                             | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.78      | 0.01      | 0.30            |
+| 56 | mat_foliage_green                                 | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.76      | 0.01      | 0.30            |
+| 57 | mat_distant_hills                                 | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.94      | 0.01      | 0.20            |
+| 58 | mat_sky_cloud_puff                                | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.95      | 0.01      | 0.22            |
+| 59 | mat_flower_red                                    | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.62      | 0.01      | 0.38            |
+| 60 | mat_flower_yellow                                 | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.62      | 0.01      | 0.38            |
+| 61 | mat_flower_pink                                   | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.62      | 0.01      | 0.38            |
+| 62 | mat_flower_blue                                   | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.62      | 0.01      | 0.38            |
+| 63 | mat_mess_flour_white                              | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.95      | 0.01      | 0.22            |
+| 64 | mat_hair_rainbow_afro                             | Standard | generateOrganicFeltFoodMaps(512x512)    | Canvas2D 3-map triad         | 0.78      | 0.03      | 0.38            |
+| 65 | mat_vfx_star_flame                                | Standard | generateLiquidWaterMaps(512x512)        | Canvas2D 3-map triad         | 0.32      | 0.06      | 0.90            |
+| 66 | mat_vfx_glowing_embers                            | Standard | generateLiquidWaterMaps(512x512)        | Canvas2D 3-map triad         | 0.82      | 0.04      | 0.30            |
+| 67 | mat_card_bear_slot                                | Standard | generateReactionCardCanvas(512x512)     | Canvas2D 3-map triad         | 0.88      | 0.04      | 0.25            |
+| 68 | mat_card_bear_unlocked                            | Standard | generateReactionCardCanvas(512x512)     | Canvas2D 3-map triad         | 0.38      | 0.04      | 0.72            |
+| 69 | mat_card_rabbit_slot                              | Standard | generateReactionCardCanvas(512x512)     | Canvas2D 3-map triad         | 0.88      | 0.04      | 0.25            |
+| 70 | mat_card_rabbit_unlocked                          | Standard | generateReactionCardCanvas(512x512)     | Canvas2D 3-map triad         | 0.38      | 0.04      | 0.72            |
+| 71 | mat_card_frog_slot                                | Standard | generateReactionCardCanvas(512x512)     | Canvas2D 3-map triad         | 0.88      | 0.04      | 0.25            |
+| 72 | mat_card_frog_unlocked                            | Standard | generateReactionCardCanvas(512x512)     | Canvas2D 3-map triad         | 0.38      | 0.04      | 0.72            |
+| 73 | mat_card_pig_slot                                 | Standard | generateReactionCardCanvas(512x512)     | Canvas2D 3-map triad         | 0.88      | 0.04      | 0.25            |
+| 74 | mat_card_pig_unlocked                             | Standard | generateReactionCardCanvas(512x512)     | Canvas2D 3-map triad         | 0.38      | 0.04      | 0.72            |
+| 75 | mat_card_penguin_slot                             | Standard | generateReactionCardCanvas(512x512)     | Canvas2D 3-map triad         | 0.88      | 0.04      | 0.25            |
+| 76 | mat_card_penguin_unlocked                         | Standard | generateReactionCardCanvas(512x512)     | Canvas2D 3-map triad         | 0.38      | 0.04      | 0.72            |
+| 77 | mat_card_lion_king_slot                           | Standard | generateReactionCardCanvas(512x512)     | Canvas2D 3-map triad         | 0.88      | 0.04      | 0.25            |
+| 78 | mat_card_lion_king_unlocked                       | Standard | generateReactionCardCanvas(512x512)     | Canvas2D 3-map triad         | 0.38      | 0.04      | 0.72            |
+| 79 | mat_order_bubble_plate_strawberry_std             | Standard | generateOrderBubbleCanvas(512x512)      | Canvas2D 3-map triad         | 0.48      | 0.03      | 0.45            |
+| 80 | mat_order_bubble_plate_strawberry_bonus           | Standard | generateOrderBubbleCanvas(512x512)      | Canvas2D 3-map triad         | 0.48      | 0.03      | 0.45            |
+| 81 | mat_order_bubble_pot_cheese_tomato_std            | Standard | generateOrderBubbleCanvas(512x512)      | Canvas2D 3-map triad         | 0.48      | 0.03      | 0.45            |
+| 82 | mat_order_bubble_pot_cheese_tomato_bonus          | Standard | generateOrderBubbleCanvas(512x512)      | Canvas2D 3-map triad         | 0.48      | 0.03      | 0.45            |
+| 83 | mat_order_bubble_pot_tomato_std                   | Standard | generateOrderBubbleCanvas(512x512)      | Canvas2D 3-map triad         | 0.48      | 0.03      | 0.45            |
+| 84 | mat_order_bubble_pot_tomato_bonus                 | Standard | generateOrderBubbleCanvas(512x512)      | Canvas2D 3-map triad         | 0.48      | 0.03      | 0.45            |
+| 85 | mat_order_bubble_plate_cheese_std                 | Standard | generateOrderBubbleCanvas(512x512)      | Canvas2D 3-map triad         | 0.48      | 0.03      | 0.45            |
+| 86 | mat_order_bubble_plate_cheese_bonus               | Standard | generateOrderBubbleCanvas(512x512)      | Canvas2D 3-map triad         | 0.48      | 0.03      | 0.45            |
+| 87 | mat_order_bubble_plate_cheese_strawberry_std      | Standard | generateOrderBubbleCanvas(512x512)      | Canvas2D 3-map triad         | 0.48      | 0.03      | 0.45            |
+| 88 | mat_order_bubble_plate_cheese_strawberry_bonus    | Standard | generateOrderBubbleCanvas(512x512)      | Canvas2D 3-map triad         | 0.48      | 0.03      | 0.45            |
+| 89 | mat_order_bubble_pot_strawberry_std               | Standard | generateOrderBubbleCanvas(512x512)      | Canvas2D 3-map triad         | 0.48      | 0.03      | 0.45            |
+| 90 | mat_order_bubble_pot_strawberry_bonus             | Standard | generateOrderBubbleCanvas(512x512)      | Canvas2D 3-map triad         | 0.48      | 0.03      | 0.45            |
+| 91 | mat_order_bubble_plate_cheese_tomato_std          | Standard | generateOrderBubbleCanvas(512x512)      | Canvas2D 3-map triad         | 0.48      | 0.03      | 0.45            |
+| 92 | mat_order_bubble_plate_cheese_tomato_bonus        | Standard | generateOrderBubbleCanvas(512x512)      | Canvas2D 3-map triad         | 0.48      | 0.03      | 0.45            |
+| 93 | mat_order_bubble_pot_cheese_std / _bonus          | Standard | generateOrderBubbleCanvas(512x512)      | Canvas2D 3-map triad         | 0.48      | 0.03      | 0.45            |
+（※計 94 登録エントリ［注文吹き出し8組×2状態＝16種を含む］すべて `map` / `bumpMap` / `roughnessMap` 完備。
+  非ライティング特殊補助2種のみ MeshBasicMaterial：背景天球グラデーション `mat_fx_sky_gradient_dome` [Canvas2D map]、接地放射AO影 `mat_fx_contact_ao` [Canvas2D radial map]）
 ================================================================================
 */
