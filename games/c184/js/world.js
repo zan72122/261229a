@@ -1,31 +1,31 @@
 /* global THREE, CaveTextures */
 /**
  * js/world.js
- * v2 Visual Overhaul — True-3D Sculpted Cavern Architecture, Character Rig & Organic Creatures
- * - Preserves 100% of game mechanics, coordinates, hitboxes, and state-machine invariants:
- *   3 Stages, 18 Cracks, 12 4-Color Gems, 6 Shadow Creatures (8 bodies), 19 Resonance/Altar Crystals,
+ * v3 Visual Overhaul — Natural Creased-Normal Matte Cavern, Route-Aligned Stepping Stones,
+ * Open-Arm Lantern Rig with Bounce Rim, Unified Bioluminescent Ishidoro & Midground Spatial Depth
+ * - Preserves 100% of game mechanics, coordinates, hitboxes, `getFloorHeight(x, z)` and FSM invariants:
+ *   3 Stages, 18 Cracks, 12 4-Color Gems, 6 Shadow Creatures, 19 Resonance/Altar Crystals,
  *   1 Wooden Raft + 6 Companion Seats, and 6 Movable Route Gimmicks.
- * - Eliminates every raw primitive & flat void:
- *   * Exact shared `getFloorHeight(x, z)` terrain grounding (zero floating / sinking props)
- *   * Continuous 3-stage 3D sculpted Cave Ceiling Vault (Stage 1 intimate arch -> Stage 2 lake vault
- *     with distant skylight fissures -> Stage 3 soaring cathedral dome + 18 distant crystal spires)
- *   * 4 sculpted fracture-sliced rock prototypes across 44 macro cliff slabs, 52 midground alternating
- *     rock buttresses, 16 transverse overhead arch ribs, and 110 wall-base talus/scree boulders
- *   * 300 non-uniform beveled polygonal 3D flagstones with per-stone OKLCH slate/sandstone/moss/basalt variation
- *   * Midground spatial cue trio: 56 hanging wet fluted stalactite clusters + 26 stalagmites,
- *     12 real-time light-reflecting mirror puddles with dripping water & ripples, and 8 mossy Ishidoro
- *     stone-lantern waymarkers + 6 carved stone-lantern gate shrines
- *   * Full multi-layered Explorer character with chestnut hair, catchlight eyes, animated expressions,
- *     terracotta scarf tails, trimmed indigo poncho, linen tunic, leather belt/straps, breeches, laced boots,
- *     and articulated right & left arms physically gripping and swinging the glass firefly lantern
+ * - Eliminates every synthetic / metallic / scattered / ungrounded artifact:
+ *   * `IcosahedronGeometry(1, 3)` (1,280 tris) rock prototypes with 42-deg creased smooth/sharp normals,
+ *     baked root/cavity vertex-color AO, and warm ochre/brown/moss-gray natural sedimentary rock tints
+ *   * 300 irregular beveled flagstones laid strictly along walkable routes & landmark spurs in a
+ *     rhythmic staggered river-stepping layout (main tread + companion stone + threshold slabs, tangent-aligned)
+ *   * Open right-hand lantern hold pose + dedicated short-range right-shoulder lantern bounce light +
+ *     self-shadow acne suppression so the protagonist's wardrobe & glass jar read clearly in 3/4 view
+ *   * Structural vertex-color AO on all 14 carved Ishidoro stone lanterns, unified Genji-firefly
+ *     yellow-green embers (no whiteout clipping, no terrain-slicing floorGlow disc), and terrain-conformed AO
+ *   * 7-light midground guide pool (3 firefly cluster lights + 4 forward waypoint lights), 220 ceiling
+ *     glowworm constellations, stage portal arch buttresses, organic crooked/knotted logs, and 3-variant
+ *     clustered night-mushrooms
  */
 (function (global) {
   'use strict';
 
   const GEM_TYPES = [
-    { key: 'amber', matKey: 'gemAmber', hue: 78 },
-    { key: 'emerald', matKey: 'gemEmerald', hue: 154 },
-    { key: 'sapphire', matKey: 'gemSapphire', hue: 248 },
+    { key: 'amber', matKey: 'gemAmber', hue: 82 },
+    { key: 'emerald', matKey: 'gemEmerald', hue: 148 },
+    { key: 'sapphire', matKey: 'gemSapphire', hue: 246 },
     { key: 'rose', matKey: 'gemRose', hue: 348 }
   ];
 
@@ -33,6 +33,15 @@
   function seededHash(n) {
     const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
     return s - Math.floor(s);
+  }
+
+  function clamp01(v) {
+    return v < 0 ? 0 : (v > 1 ? 1 : v);
+  }
+
+  function smoothstepLocal(e0, e1, v) {
+    const t = clamp01((v - e0) / (e1 - e0));
+    return t * t * (3 - 2 * t);
   }
 
   // Exact Terrain Elevation Function shared across floor mesh, props, flagstones, puddles, explorer & companions
@@ -64,6 +73,33 @@
     return y;
   }
 
+  // Helper: Bake vertical + downward-facing vertex-color AO onto any BufferGeometry used with vertexColors:true
+  function bakeHeightVertexAO(geo, yMin, yMax, aoBottom = 0.46, aoTop = 1.0, downShadowWeight = 0.18) {
+    if (!geo.attributes.normal) {
+      geo.computeVertexNormals();
+    }
+    const pos = geo.attributes.position;
+    const norm = geo.attributes.normal;
+    const cols = new Float32Array(pos.count * 3);
+    const span = Math.max(0.001, yMax - yMin);
+
+    for (let i = 0; i < pos.count; i++) {
+      const py = pos.getY(i);
+      const ny = norm ? norm.getY(i) : 0.5;
+      const hFrac = smoothstepLocal(0.0, 1.0, (py - yMin) / span);
+      let ao = aoBottom + (aoTop - aoBottom) * hFrac;
+      if (ny < 0.0) {
+        ao *= (1.0 + ny * downShadowWeight);
+      }
+      ao = Math.max(0.28, Math.min(1.0, ao));
+      cols[i * 3] = ao;
+      cols[i * 3 + 1] = ao * 0.99;
+      cols[i * 3 + 2] = ao * 0.96;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    return geo;
+  }
+
   // Helper: LatheGeometry enforcing r >= 0.005 at poles and bottom -> outer -> top (+Y normal) winding
   function createLatheFromBottomToTop(profilePairs, segments) {
     const pts = profilePairs.map((p) => new THREE.Vector2(Math.max(0.005, p[0]), p[1]));
@@ -72,9 +108,11 @@
     return geo;
   }
 
-  // Helper: Apply clean box-projected UVs in object/world meters so sculpted rocks & extrusions never stretch
-  function applyBoxProjectedUVs(geo, scaleU = 0.45, scaleV = 0.45) {
-    geo.computeVertexNormals();
+  // Helper: Apply clean box-projected UVs without overwriting custom creased normals when preserveNormals = true
+  function applyBoxProjectedUVs(geo, scaleU = 0.45, scaleV = 0.45, preserveNormals = false) {
+    if (!preserveNormals || !geo.attributes.normal) {
+      geo.computeVertexNormals();
+    }
     const pos = geo.attributes.position;
     const norm = geo.attributes.normal;
     const uvs = new Float32Array(pos.count * 2);
@@ -103,13 +141,19 @@
     return geo;
   }
 
-  // Helper: Sculpted Fracture-Sliced Rock Prototype (4 geological variants, zero spherical silhouette!)
+  /**
+   * Sculpted Fracture-Sliced Rock Prototype (v3):
+   * - High-density `IcosahedronGeometry(1.0, 3)` (1,280 triangles)
+   * - 42-deg Creased Vertex Normals: smooth continuous shading across broad strata faces,
+   *   crisp hard edges only along sharp fracture joints (> 42 deg) — zero aluminum-foil micro-facets!
+   * - Baked root-skirt & joint-cavity Vertex-Color AO (`color` attribute)
+   */
   function createSculptedRockPrototype(variantIdx) {
-    const baseGeo = new THREE.IcosahedronGeometry(1.0, 2);
+    const baseGeo = new THREE.IcosahedronGeometry(1.0, 3);
     const geo = baseGeo.index ? baseGeo.toNonIndexed() : baseGeo;
     const pos = geo.attributes.position;
+    const vCount = pos.count;
 
-    // Define 7 deterministic planar cleavage cuts per variant for natural angular strata facets & chips
     const planes = [];
     for (let k = 0; k < 7; k++) {
       const s = variantIdx * 31.7 + k * 13.9;
@@ -123,38 +167,34 @@
         nx: nx / len,
         ny: ny / len,
         nz: nz / len,
-        dist: 0.58 + seededHash(s + 7.4) * 0.28
+        dist: 0.60 + seededHash(s + 7.4) * 0.26
       });
     }
 
-    for (let i = 0; i < pos.count; i++) {
+    const colors = new Float32Array(vCount * 3);
+
+    for (let i = 0; i < vCount; i++) {
       let x = pos.getX(i);
       let y = pos.getY(i);
       let z = pos.getZ(i);
 
-      // Asymmetric strata elongation by variant
       if (variantIdx === 0) {
-        // Towering cliff fault slab
         x *= 0.92 + 0.14 * y;
         z *= 1.06;
       } else if (variantIdx === 1) {
-        // Overhanging horizontal rock shelf / buttress
         x *= 1.18 + 0.22 * Math.max(0, y);
         y *= 0.78;
         z *= 1.08;
       } else if (variantIdx === 2) {
-        // Angular talus / scree boulder
         x *= 1.12;
         y *= 0.74;
         z *= 0.95;
       } else {
-        // Transverse arch rib block
         x *= 1.24;
         y *= 0.82;
         z *= 0.88;
       }
 
-      // Apply soft-beveled fracture plane slices
       for (let p = 0; p < planes.length; p++) {
         const pl = planes[p];
         const dot = x * pl.nx + y * pl.ny + z * pl.nz;
@@ -166,16 +206,148 @@
         }
       }
 
-      // Stepped geological strata terrace & chipped edge ridges
-      const strata = Math.sin(y * 5.2 + x * 1.4 + variantIdx * 1.7) * 0.065;
-      const ridge = (1.0 - Math.abs(Math.sin(x * 3.8 - z * 3.3 + variantIdx))) * 0.085;
-      const chip = Math.cos(x * 7.1 + y * 6.3 - z * 5.7) * 0.028;
+      const strata = Math.sin(y * 5.0 + x * 1.35 + variantIdx * 1.7) * 0.056;
+      const ridge = (1.0 - Math.abs(Math.sin(x * 3.6 - z * 3.1 + variantIdx))) * 0.072;
+      const chip = Math.cos(x * 6.5 + y * 5.8 - z * 5.2) * 0.022;
       const disp = 1.0 + strata + ridge + chip;
 
-      pos.setXYZ(i, x * disp, y * disp, z * disp);
+      const fx = x * disp;
+      const fy = y * disp;
+      const fz = z * disp;
+      pos.setXYZ(i, fx, fy, fz);
+
+      // Root skirt darkening + recessed cleavage/joint cavity AO
+      const baseAO = smoothstepLocal(-0.85, -0.15, fy) * 0.48 + 0.52;
+      const cavityAO = clamp01(0.55 + (disp - 0.94) * 2.4);
+      const ao = Math.max(0.36, Math.min(1.0, baseAO * cavityAO));
+      colors[i * 3] = ao;
+      colors[i * 3 + 1] = ao * 0.985;
+      colors[i * 3 + 2] = ao * 0.955;
     }
 
-    return applyBoxProjectedUVs(geo, 0.36, 0.36);
+    // Compute 42-deg Creased Vertex Normals across shared spatial vertices
+    const triCount = (vCount / 3) | 0;
+    const fnX = new Float32Array(triCount);
+    const fnY = new Float32Array(triCount);
+    const fnZ = new Float32Array(triCount);
+    const buckets = new Map();
+
+    for (let t = 0; t < triCount; t++) {
+      const i0 = t * 3;
+      const i1 = i0 + 1;
+      const i2 = i0 + 2;
+
+      const x0 = pos.getX(i0), y0 = pos.getY(i0), z0 = pos.getZ(i0);
+      const x1 = pos.getX(i1), y1 = pos.getY(i1), z1 = pos.getZ(i1);
+      const x2 = pos.getX(i2), y2 = pos.getY(i2), z2 = pos.getZ(i2);
+
+      const e1x = x1 - x0, e1y = y1 - y0, e1z = z1 - z0;
+      const e2x = x2 - x0, e2y = y2 - y0, e2z = z2 - z0;
+      let cx = e1y * e2z - e1z * e2y;
+      let cy = e1z * e2x - e1x * e2z;
+      let cz = e1x * e2y - e1y * e2x;
+      const len = Math.hypot(cx, cy, cz) || 1.0;
+      fnX[t] = cx / len;
+      fnY[t] = cy / len;
+      fnZ[t] = cz / len;
+
+      for (let c = 0; c < 3; c++) {
+        const vi = i0 + c;
+        const key =
+          Math.round(pos.getX(vi) * 10000) + ',' +
+          Math.round(pos.getY(vi) * 10000) + ',' +
+          Math.round(pos.getZ(vi) * 10000);
+        let list = buckets.get(key);
+        if (!list) {
+          list = [];
+          buckets.set(key, list);
+        }
+        list.push(vi);
+      }
+    }
+
+    const cosCrease = Math.cos((42.0 * Math.PI) / 180.0);
+    const creasedNormals = new Float32Array(vCount * 3);
+
+    buckets.forEach((list) => {
+      const n = list.length;
+      for (let a = 0; a < n; a++) {
+        const vi = list[a];
+        const ti = (vi / 3) | 0;
+        const nx0 = fnX[ti], ny0 = fnY[ti], nz0 = fnZ[ti];
+        let sx = nx0, sy = ny0, sz = nz0;
+
+        for (let b = 0; b < n; b++) {
+          if (a === b) continue;
+          const tj = (list[b] / 3) | 0;
+          const dot = nx0 * fnX[tj] + ny0 * fnY[tj] + nz0 * fnZ[tj];
+          if (dot >= cosCrease) {
+            sx += fnX[tj];
+            sy += fnY[tj];
+            sz += fnZ[tj];
+          }
+        }
+        const sLen = Math.hypot(sx, sy, sz) || 1.0;
+        creasedNormals[vi * 3] = sx / sLen;
+        creasedNormals[vi * 3 + 1] = sy / sLen;
+        creasedNormals[vi * 3 + 2] = sz / sLen;
+      }
+    });
+
+    geo.setAttribute('normal', new THREE.BufferAttribute(creasedNormals, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return applyBoxProjectedUVs(geo, 0.36, 0.36, true);
+  }
+
+  // Helper: Organic Crooked, Knotted & End-Chamfered Natural Log Geometry
+  // Replaces raw CylinderGeometry + floating CircleGeometry discs on raft, mooring posts, oar & 3-log boom!
+  function createOrganicLogGeometry(radius, length, seed) {
+    const radialSegs = 24;
+    const heightSegs = 18;
+    const geo = new THREE.CylinderGeometry(radius * 0.96, radius * 1.04, length, radialSegs, heightSegs, false);
+    const pos = geo.attributes.position;
+
+    const knot1U = 0.28 + seededHash(seed * 3.1) * 0.18;
+    const knot1Ang = seededHash(seed * 7.3) * Math.PI * 2;
+    const knot2U = 0.64 + seededHash(seed * 11.7) * 0.18;
+    const knot2Ang = knot1Ang + 2.2 + seededHash(seed * 5.9);
+    const bowAmpX = (0.022 + seededHash(seed * 13.1) * 0.018) * (seededHash(seed + 2.0) > 0.5 ? 1 : -1);
+    const bowAmpZ = (0.016 + seededHash(seed * 17.3) * 0.014) * (seededHash(seed + 4.0) > 0.5 ? 1 : -1);
+
+    for (let i = 0; i < pos.count; i++) {
+      let vx = pos.getX(i);
+      let vy = pos.getY(i);
+      let vz = pos.getZ(i);
+
+      const u = clamp01(vy / Math.max(0.01, length) + 0.5);
+      const r = Math.hypot(vx, vz);
+      const ang = Math.atan2(vz, vx);
+
+      const bowX = Math.sin(u * Math.PI) * bowAmpX;
+      const bowZ = Math.sin(u * Math.PI * 1.2 + 0.4) * bowAmpZ;
+
+      if (r > radius * 0.08) {
+        // Bark longitudinal furrow ridges + branch knot swells + hand-hewn chamfered end bevel
+        const barkFurrow = 1.0 + 0.042 * Math.sin(ang * 9.0 + u * 3.2 + seed) + 0.024 * Math.cos(ang * 15.0 - u * 4.5);
+        const dAng1 = Math.atan2(Math.sin(ang - knot1Ang), Math.cos(ang - knot1Ang));
+        const dAng2 = Math.atan2(Math.sin(ang - knot2Ang), Math.cos(ang - knot2Ang));
+        const knot1 = 0.085 * Math.exp(-((u - knot1U) * (u - knot1U) * 95.0 + dAng1 * dAng1 * 3.8));
+        const knot2 = 0.068 * Math.exp(-((u - knot2U) * (u - knot2U) * 110.0 + dAng2 * dAng2 * 4.2));
+        const endDist = Math.min(u, 1.0 - u);
+        const chamfer = 0.87 + 0.13 * smoothstepLocal(0.0, 0.065, endDist);
+        const scaleR = (barkFurrow + knot1 + knot2) * chamfer;
+        vx *= scaleR;
+        vz *= scaleR;
+      } else {
+        // Slight natural unevenness on end-grain pith center
+        vy += (u > 0.5 ? -1 : 1) * radius * 0.02;
+      }
+
+      pos.setXYZ(i, vx + bowX, vy, vz + bowZ);
+    }
+
+    geo.computeVertexNormals();
+    return geo;
   }
 
   // Helper: Irregular Beveled Polygonal Flagstone Slab (5..7 sides, chiseled uneven top & angled bevel sides)
@@ -202,10 +374,8 @@
       bevelThickness: 0.028
     });
     geo.rotateX(-Math.PI / 2);
-    // Shift so top face sits cleanly at local y = 0 (sides extend down to -0.11m into soil!)
     geo.translate(0, -0.083, 0);
 
-    // Subtly sculpt top face so flagstones catch raking lantern light naturally
     const pos = geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const vx = pos.getX(i);
@@ -219,7 +389,7 @@
     return applyBoxProjectedUVs(geo, 0.95, 0.95);
   }
 
-  // Helper: Wet Fluted Stalactite / Stalagmite Cluster Geometry (main fluted cone + 2 fused side icicles + drip tip)
+  // Helper: Wet Fluted Stalactite / Stalagmite Cluster Geometry
   function createDripstoneClusterGeometry(isHanging, variant) {
     const subGeos = [];
     const specs = [
@@ -239,7 +409,6 @@
         segR,
         segH
       );
-      // Anchor root at y = 0 (extending -Y for hanging stalactites, +Y for ground stalagmites)
       g.translate(0, isHanging ? -sp.len * 0.5 : sp.len * 0.5, 0);
 
       const pos = g.attributes.position;
@@ -247,9 +416,8 @@
         let vx = pos.getX(i);
         let vy = pos.getY(i);
         let vz = pos.getZ(i);
-        const t = Math.abs(vy) / sp.len; // 0 at root -> 1 at tip
+        const t = Math.abs(vy) / sp.len;
         const ang = Math.atan2(vz, vx);
-        // Natural calcite fluting ribs + bulbous wet mineral rings + tiny terminal water-drop bead
         const flutes = 1.0 + 0.13 * Math.sin(ang * (7 + s * 2) + t * 2.5) * (1.0 - t * 0.55);
         const bulge = 1.0 + 0.09 * Math.sin(t * Math.PI * 5.0) * (1.0 - t * 0.4);
         const tipBead = t > 0.90 ? (1.0 + (t - 0.90) * 4.5) : 1.0;
@@ -264,12 +432,14 @@
     return mergeSimpleBufferGeometries(subGeos);
   }
 
-  // Lightweight BufferGeometry merger for r128 core (without external BufferGeometryUtils)
+  // Lightweight BufferGeometry merger for r128 core
   function mergeSimpleBufferGeometries(geos) {
     const nonIdx = geos.map((g) => (g.index ? g.toNonIndexed() : g));
     let totalVerts = 0;
     for (let i = 0; i < nonIdx.length; i++) {
-      nonIdx[i].computeVertexNormals();
+      if (!nonIdx[i].attributes.normal) {
+        nonIdx[i].computeVertexNormals();
+      }
       totalVerts += nonIdx[i].attributes.position.count;
     }
     const posArr = new Float32Array(totalVerts * 3);
@@ -294,6 +464,90 @@
     merged.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
     merged.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
     return merged;
+  }
+
+  // Helper: 3 Asymmetric Clustered Bioluminescent Night-Mushroom Geometries (Parent + Leaning Sibling + Young Sprout)
+  function createClusteredNightMushroomGeometries() {
+    const variantSpecs = [
+      [
+        { ox: -0.04, oz: 0.02, scale: 1.02, tiltX: 0.14, tiltZ: -0.11, bend: 0.045, wave: 5 },
+        { ox: 0.21, oz: -0.10, scale: 0.68, tiltX: -0.18, tiltZ: -0.24, bend: -0.035, wave: 6 },
+        { ox: -0.18, oz: -0.14, scale: 0.44, tiltX: -0.12, tiltZ: 0.26, bend: 0.025, wave: 4 }
+      ],
+      [
+        { ox: 0.03, oz: -0.02, scale: 0.96, tiltX: -0.12, tiltZ: 0.15, bend: -0.040, wave: 6 },
+        { ox: -0.22, oz: 0.11, scale: 0.72, tiltX: 0.20, tiltZ: 0.22, bend: 0.038, wave: 5 },
+        { ox: 0.16, oz: 0.17, scale: 0.40, tiltX: 0.22, tiltZ: -0.18, bend: -0.020, wave: 4 }
+      ],
+      [
+        { ox: 0.0, oz: 0.03, scale: 1.08, tiltX: 0.10, tiltZ: 0.13, bend: 0.050, wave: 5 },
+        { ox: 0.23, oz: 0.09, scale: 0.62, tiltX: 0.16, tiltZ: -0.26, bend: -0.032, wave: 6 }
+      ]
+    ];
+
+    const stemGillGeos = [];
+    const capTopGeos = [];
+    const rotMat = new THREE.Matrix4();
+    const eulerTmp = new THREE.Euler();
+
+    for (let v = 0; v < variantSpecs.length; v++) {
+      const cluster = variantSpecs[v];
+      const stemParts = [];
+      const capParts = [];
+
+      for (let m = 0; m < cluster.length; m++) {
+        const sp = cluster[m];
+        const stemG = createLatheFromBottomToTop([
+          [0.005, 0.0],
+          [0.078, 0.01],
+          [0.056, 0.14],
+          [0.048, 0.26],
+          [0.32, 0.31],
+          [0.34, 0.33],
+          [0.005, 0.35]
+        ], 26);
+
+        const capG = createLatheFromBottomToTop([
+          [0.33, 0.32],
+          [0.37, 0.365],
+          [0.25, 0.48],
+          [0.09, 0.53],
+          [0.005, 0.545]
+        ], 26);
+
+        // Apply organic stem curve & wavy cap margin undulation before tilting/offsetting
+        [stemG, capG].forEach((g) => {
+          const p = g.attributes.position;
+          for (let i = 0; i < p.count; i++) {
+            let px = p.getX(i);
+            let py = p.getY(i);
+            let pz = p.getZ(i);
+            const r = Math.hypot(px, pz);
+            const ang = Math.atan2(pz, px);
+            const hNorm = clamp01(py / 0.54);
+            // Organic curved stem sweep
+            px += Math.sin(hNorm * Math.PI * 0.85) * sp.bend;
+            if (r > 0.18) {
+              py += Math.sin(ang * sp.wave + v * 1.9 + m) * 0.022 * ((r - 0.18) / 0.20);
+            }
+            p.setXYZ(i, px * sp.scale, py * sp.scale, pz * sp.scale);
+          }
+          eulerTmp.set(sp.tiltX, m * 1.4 + v, sp.tiltZ);
+          rotMat.makeRotationFromEuler(eulerTmp);
+          g.applyMatrix4(rotMat);
+          g.translate(sp.ox, -0.012, sp.oz);
+          g.computeVertexNormals();
+        });
+
+        stemParts.push(stemG);
+        capParts.push(capG);
+      }
+
+      stemGillGeos.push(mergeSimpleBufferGeometries(stemParts));
+      capTopGeos.push(mergeSimpleBufferGeometries(capParts));
+    }
+
+    return { stemGillGeos, capTopGeos };
   }
 
   // Helper: Faceted hexagonal/quartz crystal prism via ExtrudeGeometry
@@ -325,14 +579,12 @@
   // Helper: Jagged Lightning-Bent Glowing Fissure Geometry inside split-rock wall cracks
   function createJaggedFissureGeometry() {
     const shape = new THREE.Shape();
-    // Left jagged edge bottom -> top
     shape.moveTo(-0.04, -0.54);
     shape.lineTo(-0.11, -0.32);
     shape.lineTo(-0.03, -0.10);
     shape.lineTo(-0.13, 0.14);
     shape.lineTo(-0.05, 0.36);
     shape.lineTo(0.01, 0.56);
-    // Right jagged edge top -> bottom
     shape.lineTo(0.08, 0.35);
     shape.lineTo(0.01, 0.12);
     shape.lineTo(0.11, -0.11);
@@ -372,7 +624,6 @@
     const geo = new THREE.ShapeGeometry(shape, 16);
     geo.rotateX(Math.PI / 2);
 
-    // Conform each vertex to exact terrain height + 0.016m thin water film so edges never float or clip
     const pos = geo.attributes.position;
     const uvs = geo.attributes.uv;
     for (let i = 0; i < pos.count; i++) {
@@ -386,7 +637,7 @@
     return geo;
   }
 
-  // Helper: Terrain-Conformed Contact Shadow (AO disc) — zero Z-fighting, zero floating on undulating floor!
+  // Helper: Dynamic Contact Shadow Disc (for moving characters/creatures/raft)
   function createContactAO(radiusX, radiusZ, mat, localY = 0.012) {
     const geo = new THREE.PlaneGeometry(radiusX * 2, radiusZ * 2, 4, 4);
     geo.rotateX(-Math.PI / 2);
@@ -396,13 +647,42 @@
     return m;
   }
 
-  // Helper: Carved Multi-Tier Cave Stone-Lantern (Ishidoro) Builder
-  // Used for both 8 Midground Waymarkers (isGateShrine = false) and 6 Resonance Gate Pedestals (isGateShrine = true)
-  function buildStoneLanternStructure(materials, isGateShrine, seedIdx) {
+  // Helper: Exact Terrain-Slope-Conformed Static Contact AO (zero floating or clipping on undulating cave floor!)
+  function createTerrainConformedAO(worldX, worldZ, radiusX, radiusZ, mat, liftY = 0.014, parentYaw = 0, flatPlinth = false) {
+    const geo = new THREE.PlaneGeometry(radiusX * 2, radiusZ * 2, 4, 4);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    const baseH = flatPlinth ? 0.0 : getFloorHeight(worldX, worldZ);
+    const cosY = Math.cos(parentYaw);
+    const sinY = Math.sin(parentYaw);
+
+    for (let i = 0; i < pos.count; i++) {
+      const lx = pos.getX(i);
+      const lz = pos.getZ(i);
+      if (flatPlinth) {
+        pos.setY(i, liftY);
+      } else {
+        const wx = worldX + lx * cosY + lz * sinY;
+        const wz = worldZ - lx * sinY + lz * cosY;
+        pos.setY(i, getFloorHeight(wx, wz) - baseH + liftY);
+      }
+    }
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, mat);
+    m.renderOrder = 1;
+    return m;
+  }
+
+  /**
+   * Carved Multi-Tier Cave Stone-Lantern (Ishidoro) Builder with Baked Structural Vertex-Color AO:
+   * - Darkens ground skirt of kiso (0.42 -> 1.0), top of sao under chudai overhang (0.38),
+   *   chudai underside (0.35), and kasa finial creases while warming kasa under-eaves with firebox bounce!
+   */
+  function buildStoneLanternStructure(materials, isGateShrine, seedIdx, worldX = 0, worldZ = 0, rotY = 0, flatPlinth = false) {
     const grp = new THREE.Group();
     const s = isGateShrine ? 1.15 : 0.84;
 
-    // 1. Foundation Stone (基礎石 - octagonal chiseled plinth)
+    // 1. Foundation Stone (基礎石) with ground-contact gradient darkening
     const kisoGeo = createLatheFromBottomToTop([
       [0.005, -0.06 * s],
       [0.54 * s, -0.06 * s],
@@ -410,11 +690,23 @@
       [0.40 * s, 0.18 * s],
       [0.005, 0.19 * s]
     ], 8);
+    {
+      const p = kisoGeo.attributes.position;
+      const cols = new Float32Array(p.count * 3);
+      for (let i = 0; i < p.count; i++) {
+        const py = p.getY(i);
+        const ao = 0.42 + 0.58 * smoothstepLocal(-0.04 * s, 0.08 * s, py);
+        cols[i * 3] = ao;
+        cols[i * 3 + 1] = ao * 0.99;
+        cols[i * 3 + 2] = ao * 0.95;
+      }
+      kisoGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    }
     const kiso = new THREE.Mesh(kisoGeo, materials.bridgeStone);
     kiso.castShadow = kiso.receiveShadow = true;
     grp.add(kiso);
 
-    // 2. Carved Fluted Shaft (竿) with middle band ring (節)
+    // 2. Carved Fluted Shaft (竿) with baked overhang shadow (0.38) beneath chudai
     const saoGeo = createLatheFromBottomToTop([
       [0.005, 0.17 * s],
       [0.21 * s, 0.18 * s],
@@ -424,11 +716,25 @@
       [0.17 * s, 0.74 * s],
       [0.005, 0.75 * s]
     ], 16);
+    {
+      const p = saoGeo.attributes.position;
+      const cols = new Float32Array(p.count * 3);
+      for (let i = 0; i < p.count; i++) {
+        const py = p.getY(i);
+        const footAO = 0.62 + 0.32 * smoothstepLocal(0.18 * s, 0.30 * s, py);
+        const overhangShadow = 1.0 - 0.60 * smoothstepLocal(0.56 * s, 0.73 * s, py);
+        const ao = Math.max(0.38, Math.min(0.95, footAO * overhangShadow));
+        cols[i * 3] = ao;
+        cols[i * 3 + 1] = ao * 0.99;
+        cols[i * 3 + 2] = ao * 0.96;
+      }
+      saoGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    }
     const sao = new THREE.Mesh(saoGeo, materials.bridgeStone);
     sao.castShadow = sao.receiveShadow = true;
     grp.add(sao);
 
-    // 3. Mossy Middle Platform (中台 - lotus-carved flare)
+    // 3. Mossy Middle Platform (中台) with deep underside shadow (0.35) & warm firebox cradle top
     const chudaiGeo = createLatheFromBottomToTop([
       [0.005, 0.73 * s],
       [0.20 * s, 0.74 * s],
@@ -436,6 +742,22 @@
       [0.45 * s, 0.94 * s],
       [0.005, 0.95 * s]
     ], 8);
+    {
+      const p = chudaiGeo.attributes.position;
+      const n = chudaiGeo.attributes.normal;
+      const cols = new Float32Array(p.count * 3);
+      for (let i = 0; i < p.count; i++) {
+        const py = p.getY(i);
+        const ny = n.getY(i);
+        const topFrac = smoothstepLocal(0.83 * s, 0.94 * s, py);
+        let ao = 0.35 + 0.61 * topFrac;
+        if (ny < -0.15) ao = Math.min(ao, 0.36);
+        cols[i * 3] = ao * (topFrac > 0.8 ? 0.98 : 1.0);
+        cols[i * 3 + 1] = ao * (topFrac > 0.8 ? 1.03 : 0.99);
+        cols[i * 3 + 2] = ao * 0.94;
+      }
+      chudaiGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    }
     const chudai = new THREE.Mesh(chudaiGeo, materials.bridgeStone);
     chudai.castShadow = chudai.receiveShadow = true;
     grp.add(chudai);
@@ -465,6 +787,19 @@
       [0.048 * s, pillarH],
       [0.005, pillarH + 0.01]
     ], 12);
+    {
+      const p = pillarGeo.attributes.position;
+      const cols = new Float32Array(p.count * 3);
+      for (let i = 0; i < p.count; i++) {
+        const py = p.getY(i);
+        const mid = Math.sin(clamp01(py / Math.max(0.01, pillarH)) * Math.PI);
+        const ao = 0.58 + 0.36 * mid;
+        cols[i * 3] = ao * 0.97;
+        cols[i * 3 + 1] = ao * 1.02;
+        cols[i * 3 + 2] = ao * 0.93;
+      }
+      pillarGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    }
 
     for (let p = 0; p < 4; p++) {
       const pa = (p + 0.5) * Math.PI * 0.5;
@@ -474,7 +809,7 @@
       grp.add(pil);
     }
 
-    // Curved Upturned Stone Roof (反り笠 + 宝珠 finial)
+    // Curved Upturned Stone Roof (反り笠 + 宝珠 finial) with warm-chartreuse eave underside & finial neck AO
     const kasaGeo = createLatheFromBottomToTop([
       [0.005, roofBaseY - 0.02 * s],
       [0.54 * s, roofBaseY],
@@ -486,6 +821,29 @@
       [0.04 * s, roofBaseY + 0.48 * s],
       [0.005, roofBaseY + 0.50 * s]
     ], 8);
+    {
+      const p = kasaGeo.attributes.position;
+      const n = kasaGeo.attributes.normal;
+      const cols = new Float32Array(p.count * 3);
+      for (let i = 0; i < p.count; i++) {
+        const py = p.getY(i) - roofBaseY;
+        const ny = n.getY(i);
+        if (ny < -0.25 && py < 0.04 * s) {
+          // Warm yellow-green firebox bounce under eaves
+          cols[i * 3] = 0.78;
+          cols[i * 3 + 1] = 0.88;
+          cols[i * 3 + 2] = 0.70;
+        } else {
+          const neckDip = Math.exp(-Math.pow((py - 0.32 * s) / (0.045 * s), 2)) * 0.40;
+          const eaveRimShade = (1.0 - smoothstepLocal(0.01 * s, 0.16 * s, py)) * 0.22;
+          const ao = Math.max(0.52, Math.min(0.96, 0.94 - neckDip - eaveRimShade));
+          cols[i * 3] = ao;
+          cols[i * 3 + 1] = ao * 0.99;
+          cols[i * 3 + 2] = ao * 0.95;
+        }
+      }
+      kasaGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    }
     const kasa = new THREE.Mesh(kasaGeo, materials.bridgeStone);
     kasa.castShadow = kasa.receiveShadow = true;
     grp.add(kasa);
@@ -495,7 +853,7 @@
     roofMoss.rotation.z = -0.36;
     grp.add(roofMoss);
 
-    const ao = createContactAO(0.76 * s, 0.76 * s, materials.contactShadow, 0.014);
+    const ao = createTerrainConformedAO(worldX, worldZ, 0.88 * s, 0.88 * s, materials.contactShadow, 0.012, rotY, flatPlinth);
     grp.add(ao);
 
     return {
@@ -505,7 +863,7 @@
     };
   }
 
-  // Helper: Organic Curved Leaf / Kelp Ribbon Geometry (eliminates raw cylinders/spheres on Rabbit-Lizard, Otter, Owl-Squirrel)
+  // Helper: Organic Curved Leaf / Kelp Ribbon Geometry
   function createOrganicLeafBladeGeometry(width, length, curlAmt, midribAmt) {
     const solid = new THREE.ExtrudeGeometry(
       (() => {
@@ -637,7 +995,6 @@
     };
 
     if (speciesIdx === 0) {
-      // 0: Plump Velvety Mole with Gilled Red-Spotted Mushroom Cap Hat & Digging Claws
       const torsoGeo = createLatheFromBottomToTop([
         [0.005, 0.04],
         [0.36, 0.08],
@@ -668,7 +1025,6 @@
       bodyGroup.add(noseTip);
       addExpressiveEyes(bodyGroup, 0.56, 0.37, 0.155, 0.98);
 
-      // Two-part Mushroom Cap Hat: thick rolled red-spotted cap top + radially gilled cream underside!
       const hatGroup = new THREE.Group();
       hatGroup.position.set(0, 0.74, -0.02);
       hatGroup.rotation.x = -0.14;
@@ -681,7 +1037,6 @@
         [0.24, 0.42],
         [0.005, 0.46]
       ], 32);
-      // Organic wavy rim undulation
       const cPos = capTopGeo.attributes.position;
       for (let k = 0; k < cPos.count; k++) {
         const cx = cPos.getX(k);
@@ -707,7 +1062,6 @@
       bodyGroup.add(hatGroup);
       parts.extra = hatGroup;
 
-      // 3-clawed digging forepaws & hind feet
       [-1, 1].forEach((dir) => {
         const pawGrp = new THREE.Group();
         pawGrp.position.set(dir * 0.35, 0.25, 0.28);
@@ -730,7 +1084,6 @@
       });
 
     } else if (speciesIdx === 1) {
-      // 1: Sleepy Lop-Eared Rabbit-Lizard (Curved leaf-blade ears + dorsal crests + curled tapered tail)
       const bodyGeo = createLatheFromBottomToTop([
         [0.005, 0.04],
         [0.32, 0.08],
@@ -755,7 +1108,6 @@
       bodyGroup.add(head);
       addExpressiveEyes(bodyGroup, 0.80, 0.39, 0.13, 0.94);
 
-      // Curved supple leaf-blade ears (replaces raw CylinderGeometry!)
       const leafEarGeo = createOrganicLeafBladeGeometry(0.22, 0.76, 0.24, 0.035);
       const earL = new THREE.Mesh(leafEarGeo, materials.creatureRabbitLizard);
       const earR = new THREE.Mesh(leafEarGeo, materials.creatureRabbitLizard);
@@ -767,7 +1119,6 @@
       bodyGroup.add(earL, earR);
       parts.ears.push(earL, earR);
 
-      // Cute lizard dorsal ridge plates & segmented curled tail
       for (let d = 0; d < 4; d++) {
         const fin = new THREE.Mesh(createOrganicLeafBladeGeometry(0.06, 0.13, -0.03, 0.01), materials.glowMoss);
         fin.position.set(0, 0.62 - d * 0.12, -0.26 - d * 0.04);
@@ -784,7 +1135,6 @@
       }
 
     } else if (speciesIdx === 2) {
-      // 2: Glossy Big Frog Hugging Vesicular Pumice Swim-Ring with Webbed Hands & Feet
       const frogBodyGeo = createLatheFromBottomToTop([
         [0.005, 0.06],
         [0.36, 0.10],
@@ -797,7 +1147,6 @@
       torso.castShadow = torso.receiveShadow = true;
       bodyGroup.add(torso);
 
-      // Cream vocal throat sac
       const throat = new THREE.Mesh(sphere28, materials.creatureCreamFur);
       throat.scale.set(0.28, 0.22, 0.20);
       throat.position.set(0, 0.54, 0.30);
@@ -811,7 +1160,6 @@
       });
       addExpressiveEyes(bodyGroup, 0.84, 0.27, 0.20, 1.08);
 
-      // Sculpted organic vesicular pumice stone float-ring (deformed irregular stone ring, not smooth primitive torus!)
       const ringGeo = new THREE.TorusGeometry(0.49, 0.15, 24, 36);
       ringGeo.rotateX(Math.PI / 2);
       const rPos = ringGeo.attributes.position;
@@ -830,7 +1178,6 @@
       bodyGroup.add(ring);
       parts.extra = ring;
 
-      // Webbed 3-toed hands hugging the pumice ring + webbed hind flippers
       [-1, 1].forEach((dir) => {
         const arm = new THREE.Group();
         arm.position.set(dir * 0.42, 0.47, 0.26);
@@ -848,7 +1195,6 @@
       });
 
     } else if (speciesIdx === 3) {
-      // 3: Sleeping Otter with Undulating Kelp-Ribbon Wig & Favorite Tummy River Stone
       const otterBodyGeo = createLatheFromBottomToTop([
         [0.005, 0.04],
         [0.30, 0.08],
@@ -881,7 +1227,6 @@
       bodyGroup.add(nose);
       addExpressiveEyes(bodyGroup, 0.94, 0.29, 0.115, 0.88);
 
-      // Favorite smooth river stone held by both paws on the otter's belly!
       const favStone = new THREE.Mesh(createSculptedRockPrototype(2), materials.flagstone);
       favStone.scale.set(0.13, 0.09, 0.11);
       favStone.position.set(0, 0.48, 0.38);
@@ -895,13 +1240,11 @@
         bodyGroup.add(paw);
       });
 
-      // Tapered otter rudder tail
       const otterTail = new THREE.Mesh(createOrganicLeafBladeGeometry(0.18, 0.52, -0.14, 0.025), materials.creatureOtter);
       otterTail.rotation.x = -Math.PI * 0.42;
       otterTail.position.set(0, 0.16, -0.24);
       bodyGroup.add(otterTail);
 
-      // Undulating kelp/seaweed ribbon wig (7 curved organic kelp blades, zero straight cylinders!)
       const wig = new THREE.Group();
       wig.position.set(0, 1.11, 0.04);
       const kelpGeo = createOrganicLeafBladeGeometry(0.13, 0.52, 0.26, 0.04);
@@ -916,7 +1259,6 @@
       parts.extra = wig;
 
     } else if (speciesIdx === 4) {
-      // 4: Three Stacked Rock-Bear Cubs with Cream Belly Bibs & Shoulder-Gripping Forepaws!
       const sizes = [0.36, 0.29, 0.23];
       const heights = [0.34, 0.83, 1.22];
       for (let c = 0; c < 3; c++) {
@@ -936,7 +1278,6 @@
         bMesh.castShadow = bMesh.receiveShadow = true;
         cub.add(bMesh);
 
-        // Cream crescent chest/belly bib (腹当て模様) + sculpted snout
         const bib = new THREE.Mesh(sphere28, materials.creatureCreamFur);
         bib.scale.set(sz * 0.64, sz * 0.52, sz * 0.30);
         bib.position.set(0, -sz * 0.14, sz * 0.76);
@@ -959,7 +1300,6 @@
           earInner.position.set(dir * sz * 0.68, sz * 0.74, sz * 0.16);
           cub.add(ear, earInner);
 
-          // Forepaws: upper cubs reach down to grip the shoulders of the cub below!
           const paw = new THREE.Mesh(sphere28, materials.creatureRockBear);
           paw.scale.set(sz * 0.24, sz * 0.42, sz * 0.26);
           if (c > 0) {
@@ -975,7 +1315,6 @@
         addExpressiveEyes(cub, sz * 0.28, sz * 0.82, sz * 0.36, sz * 2.35);
 
         if (c === 2) {
-          // Translucent amber crystal crown + inner core on top cub
           const crownGrp = new THREE.Group();
           crownGrp.position.y = sz * 0.90;
           const crownOuter = new THREE.Mesh(createFacetedCrystalGeometry(0.085, 0.22, 0.022), materials.gemAmber);
@@ -989,7 +1328,6 @@
       }
 
     } else {
-      // 5: Plumed Owl-Squirrel with Feather Ear-Tufts, Curled Squirrel Tail & Veined Overlapping Fern Wings
       const owlBodyGeo = createLatheFromBottomToTop([
         [0.005, 0.04],
         [0.34, 0.10],
@@ -1007,14 +1345,12 @@
       breastPlume.position.set(0, 0.44, 0.31);
       bodyGroup.add(breastPlume);
 
-      // Curved owl beak (sculpted organic leaf/beak taper, not raw cone)
       const beak = new THREE.Mesh(createOrganicLeafBladeGeometry(0.11, 0.16, -0.06, 0.025), materials.explorerHat);
       beak.rotation.x = Math.PI * 0.58;
       beak.position.set(0, 0.62, 0.37);
       bodyGroup.add(beak);
       addExpressiveEyes(bodyGroup, 0.68, 0.35, 0.15, 1.12);
 
-      // Decorative feather ear-tufts (飾り羽耳)
       [-1, 1].forEach((dir) => {
         const tuft = new THREE.Mesh(createOrganicLeafBladeGeometry(0.12, 0.32, -0.08, 0.02), materials.creatureOwlSquirrel);
         tuft.position.set(dir * 0.20, 0.86, 0.06);
@@ -1022,13 +1358,11 @@
         bodyGroup.add(tuft);
       });
 
-      // Fluffy curled squirrel tail behind
       const tailLeaf = new THREE.Mesh(createOrganicLeafBladeGeometry(0.28, 0.68, 0.34, 0.06), materials.creatureOwlSquirrel);
       tailLeaf.position.set(0, 0.24, -0.34);
       tailLeaf.rotation.x = -0.38;
       bodyGroup.add(tailLeaf);
 
-      // Overlapping veined fern-frond blanket wings (2 layered fronds per wing!)
       const primaryFrondGeo = createOrganicLeafBladeGeometry(0.34, 0.78, 0.18, 0.045);
       const secondaryFrondGeo = createOrganicLeafBladeGeometry(0.24, 0.60, 0.14, 0.035);
       [-1, 1].forEach((dir) => {
@@ -1053,14 +1387,13 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Build Protagonist Explorer (Full Layered Wardrobe, Chestnut Hair, Expressions & Articulated Arms)
+  // Build Protagonist Explorer (Open Lateral Right-Hand Lantern Hold + Bounce Rim + Zero Self-Shadow Acne)
   // ---------------------------------------------------------------------------
   function buildExplorer(materials) {
     const root = new THREE.Group();
     const rig = new THREE.Group();
     root.add(rig);
 
-    // Body & independent per-foot Contact Shadow AO discs
     const ao = createContactAO(0.54, 0.54, materials.contactShadow, 0.012);
     const footAOL = createContactAO(0.19, 0.24, materials.contactShadow, 0.014);
     const footAOR = createContactAO(0.19, 0.24, materials.contactShadow, 0.014);
@@ -1068,12 +1401,11 @@
     footAOR.position.set(0.13, 0.014, 0.03);
     root.add(ao, footAOL, footAOR);
 
-    // 1. Articulated Lower Body: Olive-Taupe Breeches, Folded Socks & Laced Oiled-Leather Boots
+    // 1. Articulated Lower Body
     function buildArticulatedLeg(sideSign) {
       const hipPivot = new THREE.Group();
       hipPivot.position.set(sideSign * 0.125, 0.36, 0.0);
 
-      // Puffy explorer breeches thigh
       const pantGeo = createLatheFromBottomToTop([
         [0.005, -0.15],
         [0.088, -0.14],
@@ -1082,10 +1414,10 @@
         [0.005, 0.04]
       ], 24);
       const pant = new THREE.Mesh(pantGeo, materials.explorerPants);
-      pant.castShadow = pant.receiveShadow = true;
+      pant.castShadow = true;
+      pant.receiveShadow = false;
       hipPivot.add(pant);
 
-      // Calf & folded cream wool sock cuff
       const sockGeo = createLatheFromBottomToTop([
         [0.005, -0.25],
         [0.064, -0.24],
@@ -1096,9 +1428,9 @@
       ], 24);
       const sock = new THREE.Mesh(sockGeo, materials.explorerTunic);
       sock.castShadow = true;
+      sock.receiveShadow = false;
       hipPivot.add(sock);
 
-      // Detailed Oiled-Leather Adventure Boot (ankle cuff + contoured toe + dark lugged sole + laces)
       const bootGroup = new THREE.Group();
       bootGroup.position.set(0, -0.27, 0.02);
 
@@ -1143,15 +1475,15 @@
     const legRight = buildArticulatedLeg(1);
     rig.add(legLeft.hipPivot, legRight.hipPivot);
 
-    // Pelvis / shorts waist bridge
     const pelvis = new THREE.Mesh(
       createLatheFromBottomToTop([[0.005, 0.29], [0.22, 0.31], [0.23, 0.39], [0.005, 0.41]], 26),
       materials.explorerPants
     );
     pelvis.castShadow = true;
+    pelvis.receiveShadow = false;
     rig.add(pelvis);
 
-    // 2. Unbleached Cream-Linen Inner Tunic Hem (y = 0.34 .. 0.51m)
+    // 2. Unbleached Cream-Linen Inner Tunic Hem
     const tunicGeo = createLatheFromBottomToTop([
       [0.005, 0.34],
       [0.315, 0.345],
@@ -1160,10 +1492,10 @@
       [0.005, 0.54]
     ], 32);
     const tunic = new THREE.Mesh(tunicGeo, materials.explorerTunic);
-    tunic.castShadow = tunic.receiveShadow = true;
+    tunic.castShadow = true;
+    tunic.receiveShadow = false;
     rig.add(tunic);
 
-    // Oiled-Leather Waist Belt & Brass Buckle at y = 0.44m
     const belt = new THREE.Mesh(
       createLatheFromBottomToTop([[0.275, 0.42], [0.292, 0.425], [0.290, 0.465], [0.272, 0.47]], 28),
       materials.explorerLeather
@@ -1176,7 +1508,7 @@
     beltBuckle.position.set(0, 0.445, 0.285);
     rig.add(beltBuckle);
 
-    // 3. Flared Indigo-Blue Wool Poncho (y = 0.47 .. 0.77m) with Pleats & Cream Border Trim
+    // 3. Flared Indigo-Blue Wool Poncho with Pleats & Cream Border Trim
     const ponchoGeo = createLatheFromBottomToTop([
       [0.005, 0.47],
       [0.352, 0.475],
@@ -1185,7 +1517,6 @@
       [0.195, 0.76],
       [0.005, 0.775]
     ], 36);
-    // Add gentle natural cloth fold pleats around poncho skirt
     const pPos = ponchoGeo.attributes.position;
     for (let i = 0; i < pPos.count; i++) {
       const px = pPos.getX(i);
@@ -1200,16 +1531,17 @@
     }
     ponchoGeo.computeVertexNormals();
     const poncho = new THREE.Mesh(ponchoGeo, materials.explorerCloak);
-    poncho.castShadow = poncho.receiveShadow = true;
+    poncho.castShadow = true;
+    poncho.receiveShadow = false;
     rig.add(poncho);
 
-    // Cream linen border trim band along poncho lower hem + brass collar brooch
     const ponchoTrim = new THREE.Mesh(
       new THREE.TorusGeometry(0.344, 0.016, 16, 36),
       materials.explorerTunic
     );
     ponchoTrim.rotation.x = Math.PI * 0.5;
     ponchoTrim.position.y = 0.482;
+    ponchoTrim.receiveShadow = false;
     rig.add(ponchoTrim);
 
     const collarBrooch = new THREE.Mesh(new THREE.SphereGeometry(0.034, 18, 14), materials.lanternBrass);
@@ -1217,7 +1549,6 @@
     collarBrooch.position.set(0, 0.72, 0.235);
     rig.add(collarBrooch);
 
-    // Leather Backpack Shoulder Straps wrapping from front chest over shoulders to back
     [-1, 1].forEach((dir) => {
       const strap = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.022, 14, 26, Math.PI * 1.18), materials.explorerLeather);
       strap.rotation.y = Math.PI * 0.5 + dir * 0.16;
@@ -1226,42 +1557,46 @@
       rig.add(strap);
     });
 
-    // 4. Madder-Terracotta Twill Scarf Collar + 2 Swaying Back Scarf Tails
+    // 4. Madder-Terracotta Twill Scarf Collar + 2 Swaying Back Scarf Tails (placed toward right shoulder for lantern rim!)
     const scarfCollar = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.056, 20, 30), materials.explorerScarf);
     scarfCollar.rotation.x = Math.PI * 0.5 + 0.10;
     scarfCollar.position.set(0, 0.775, 0.015);
     scarfCollar.castShadow = true;
+    scarfCollar.receiveShadow = false;
     rig.add(scarfCollar);
 
     const scarfTailGeo = createOrganicLeafBladeGeometry(0.095, 0.30, 0.06, 0.016);
     const scarfTailL = new THREE.Mesh(scarfTailGeo, materials.explorerScarf);
     const scarfTailR = new THREE.Mesh(scarfTailGeo, materials.explorerScarf);
     scarfTailL.position.set(-0.17, 0.76, -0.11);
-    scarfTailR.position.set(-0.09, 0.75, -0.14);
+    scarfTailR.position.set(-0.08, 0.75, -0.14);
     scarfTailL.rotation.set(Math.PI * 0.88, 0.2, -0.18);
     scarfTailR.rotation.set(Math.PI * 0.90, -0.1, 0.12);
     scarfTailL.castShadow = scarfTailR.castShadow = true;
+    scarfTailL.receiveShadow = scarfTailR.receiveShadow = false;
     rig.add(scarfTailL, scarfTailR);
 
-    // 5. Head, Chestnut Bob Hair, Ears, Catchlight Eyes, Expressions & Leather-Banded Hat
+    // 5. Head, Chestnut Bob Hair, Ears, Catchlight Eyes, Expressions & Mustard Felt Hat
     const headGroup = new THREE.Group();
     headGroup.position.set(0, 0.935, 0.02);
     rig.add(headGroup);
 
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.225, 28, 24), materials.explorerSkin);
-    head.castShadow = head.receiveShadow = true;
+    head.castShadow = true;
+    head.receiveShadow = false;
     headGroup.add(head);
 
-    // Cute rounded ears & small button nose
     [-1, 1].forEach((dir) => {
       const ear = new THREE.Mesh(new THREE.SphereGeometry(0.048, 18, 14), materials.explorerSkin);
       ear.scale.set(0.55, 0.95, 0.85);
       ear.position.set(dir * 0.218, -0.01, -0.01);
+      ear.receiveShadow = false;
       headGroup.add(ear);
 
       const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.038, 16, 12), materials.explorerBlush);
       cheek.scale.set(1.25, 0.72, 0.45);
       cheek.position.set(dir * 0.128, -0.045, 0.185);
+      cheek.receiveShadow = false;
       headGroup.add(cheek);
     });
 
@@ -1269,7 +1604,6 @@
     nose.position.set(0, -0.018, 0.226);
     headGroup.add(nose);
 
-    // Glossy eyes with white catchlights + blinking eyelids + movable eyebrows
     const eyelids = [];
     const brows = [];
     const eyeSphereGeo = new THREE.SphereGeometry(0.035, 22, 18);
@@ -1290,7 +1624,7 @@
       eyeSocket.add(iris, catch1, catch2);
 
       const lid = new THREE.Mesh(eyelidGeo, materials.explorerSkin);
-      lid.rotation.x = -1.35; // Open upward by default; rotates to 0.15 when blinking!
+      lid.rotation.x = -1.35;
       eyeSocket.add(lid);
       eyelids.push(lid);
 
@@ -1303,7 +1637,6 @@
       brows.push(brow);
     });
 
-    // 3D Sculpted Mouth Expressions (mouthCalm, mouthHappy, mouthCareful)
     const mouthCalm = new THREE.Mesh(
       new THREE.TorusGeometry(0.034, 0.0075, 12, 20, Math.PI * 0.72),
       materials.explorerScarf
@@ -1329,7 +1662,7 @@
     mouthCareful.visible = false;
     headGroup.add(mouthCareful);
 
-    // Sculpted Chestnut Bob Hair (back bob locks + side cheek locks + front bangs under hat brim!)
+    // Sculpted Warm Chestnut Bob Hair (receiveShadow = false so hat brim never blackens hair locks!)
     const hairGroup = new THREE.Group();
     headGroup.add(hairGroup);
 
@@ -1338,34 +1671,35 @@
       materials.explorerHair
     );
     hairSkullCap.rotation.x = -0.24;
+    hairSkullCap.receiveShadow = false;
     hairGroup.add(hairSkullCap);
 
-    // 7 rounded bob-hair tufts framing the back & sides of the head (clearly visible from the gameplay rear/3-4 camera!)
     const backLockGeo = createOrganicLeafBladeGeometry(0.115, 0.24, -0.07, 0.025);
     for (let h = 0; h < 7; h++) {
-      const ha = Math.PI * 0.62 + (h / 6) * Math.PI * 0.76; // spans left-side -> back -> right-side
+      const ha = Math.PI * 0.62 + (h / 6) * Math.PI * 0.76;
       const lock = new THREE.Mesh(backLockGeo, materials.explorerHair);
       lock.position.set(Math.sin(ha) * 0.20, 0.05, Math.cos(ha) * 0.20);
       lock.rotation.set(Math.PI * 0.94, ha, (h - 3) * 0.06);
       lock.castShadow = true;
+      lock.receiveShadow = false;
       hairGroup.add(lock);
     }
 
-    // Side locks & front bangs peeking under hat brim
     [-1, 1].forEach((dir) => {
       const sideLock = new THREE.Mesh(createOrganicLeafBladeGeometry(0.078, 0.19, 0.05, 0.018), materials.explorerHair);
       sideLock.position.set(dir * 0.185, 0.06, 0.11);
       sideLock.rotation.set(Math.PI * 0.92, dir * 0.55, dir * 0.15);
+      sideLock.receiveShadow = false;
       hairGroup.add(sideLock);
     });
     for (let b = -1; b <= 1; b++) {
       const bang = new THREE.Mesh(createOrganicLeafBladeGeometry(0.072, 0.12, 0.04, 0.015), materials.explorerHair);
       bang.position.set(b * 0.062, 0.125, 0.185);
       bang.rotation.set(Math.PI * 0.90, 0, b * 0.14);
+      bang.receiveShadow = false;
       hairGroup.add(bang);
     }
 
-    // Wide-Brimmed Felt Adventure Hat + Oiled-Leather Hatband + Forged Brass Buckle
     const hatGroup = new THREE.Group();
     hatGroup.position.set(0, 0.145, -0.015);
     hatGroup.rotation.x = -0.11;
@@ -1380,7 +1714,6 @@
       [0.145, 0.31],
       [0.005, 0.34]
     ], 36);
-    // Subtle organic explorer-brim curve
     const hPos = hatGeo.attributes.position;
     for (let i = 0; i < hPos.count; i++) {
       const hx = hPos.getX(i);
@@ -1394,23 +1727,26 @@
     hatGeo.computeVertexNormals();
     const hatMesh = new THREE.Mesh(hatGeo, materials.explorerHat);
     hatMesh.castShadow = true;
+    hatMesh.receiveShadow = false;
     hatGroup.add(hatMesh);
 
     const hatBand = new THREE.Mesh(
       createLatheFromBottomToTop([[0.238, 0.065], [0.254, 0.068], [0.249, 0.115], [0.235, 0.118]], 32),
       materials.explorerLeather
     );
+    hatBand.receiveShadow = false;
     hatGroup.add(hatBand);
 
+    // Brass buckle positioned on right-rear-side of hatband so it catches warm lantern glint in 3/4 view!
     const hatBuckle = new THREE.Mesh(
       new CaveTextures.RoundedBoxGeometry(0.068, 0.054, 0.026, 2, 0.008),
       materials.lanternBrass
     );
-    hatBuckle.position.set(0.155, 0.092, 0.195);
-    hatBuckle.rotation.y = 0.68;
+    hatBuckle.position.set(-0.205, 0.092, -0.135);
+    hatBuckle.rotation.y = -0.96;
     hatGroup.add(hatBuckle);
 
-    // 6. Expandable Glowing 12-Gem Backpack (with Leather Trim, Brass Clasps & Gem Bezels)
+    // 6. Expandable Glowing 12-Gem Backpack
     const backpackGroup = new THREE.Group();
     backpackGroup.position.set(0, 0.57, -0.275);
     rig.add(backpackGroup);
@@ -1421,6 +1757,7 @@
       packMat
     );
     packBody.castShadow = true;
+    packBody.receiveShadow = false;
     backpackGroup.add(packBody);
 
     const packFlap = new THREE.Mesh(
@@ -1429,6 +1766,7 @@
     );
     packFlap.position.set(0, 0.175, -0.008);
     packFlap.castShadow = true;
+    packFlap.receiveShadow = false;
     backpackGroup.add(packFlap);
 
     [-0.12, 0.12].forEach((bx) => {
@@ -1467,11 +1805,11 @@
       backpackGemSlots.push(slotMesh);
     }
 
-    const backpackLight = new THREE.PointLight(CaveTextures.oklchToHex(0.75, 0.15, 78), 0.0, 4.4, 2.0);
+    const backpackLight = new THREE.PointLight(CaveTextures.oklchToHex(0.75, 0.15, 86), 0.0, 4.4, 2.0);
     backpackLight.position.set(0, 0.0, -0.26);
     backpackGroup.add(backpackLight);
 
-    // 7. Articulated Left Arm (Upper Sleeve -> Rolled Cuff & Elbow -> Forearm -> Hand with Thumb)
+    // 7. Articulated Anatomical Left Arm (rig +X = screen LEFT when facing forward -Z_world!)
     const upperSleeveGeo = createLatheFromBottomToTop([
       [0.005, -0.185],
       [0.062, -0.18],
@@ -1489,12 +1827,13 @@
     ], 24);
 
     const leftShoulder = new THREE.Group();
-    leftShoulder.position.set(-0.23, 0.69, 0.02);
-    leftShoulder.rotation.z = 0.22;
+    leftShoulder.position.set(0.23, 0.69, 0.02);
+    leftShoulder.rotation.z = 0.24;
     rig.add(leftShoulder);
 
     const leftUpperMesh = new THREE.Mesh(upperSleeveGeo, materials.explorerCloak);
     leftUpperMesh.castShadow = true;
+    leftUpperMesh.receiveShadow = false;
     leftShoulder.add(leftUpperMesh);
 
     const leftElbow = new THREE.Group();
@@ -1505,35 +1844,38 @@
     const leftCuff = new THREE.Mesh(cuffGeo, materials.explorerTunic);
     const leftForearmMesh = new THREE.Mesh(forearmGeo, materials.explorerSkin);
     leftForearmMesh.castShadow = true;
+    leftForearmMesh.receiveShadow = false;
     const leftHand = new THREE.Mesh(new THREE.SphereGeometry(0.052, 20, 16), materials.explorerSkin);
     leftHand.scale.set(0.95, 1.08, 0.85);
     leftHand.position.set(0, -0.19, 0.0);
     const leftThumb = new THREE.Mesh(new THREE.SphereGeometry(0.022, 14, 12), materials.explorerSkin);
     leftThumb.scale.set(0.8, 1.3, 0.8);
-    leftThumb.position.set(0.038, -0.18, 0.024);
+    leftThumb.position.set(-0.038, -0.18, 0.024);
     leftElbow.add(leftCuff, leftForearmMesh, leftHand, leftThumb);
 
-    // 8. Articulated Right Arm Physically Gripping the Glass Lantern's Brass Bail!
+    // 8. Articulated Anatomical Right Arm (rig -X = screen RIGHT when walking forward -Z_world!)
+    // Open lateral hold pose places the glass lantern clearly outside the right torso silhouette (world x ~ +0.46m, y ~ 0.34m)
     const rightShoulder = new THREE.Group();
-    rightShoulder.position.set(0.23, 0.69, 0.03);
-    rightShoulder.rotation.set(-0.52, -0.08, -0.18);
+    rightShoulder.position.set(-0.25, 0.70, -0.01);
+    rightShoulder.rotation.set(-0.48, -0.22, -0.58);
     rig.add(rightShoulder);
 
     const rightUpperMesh = new THREE.Mesh(upperSleeveGeo, materials.explorerCloak);
     rightUpperMesh.castShadow = true;
+    rightUpperMesh.receiveShadow = false;
     rightShoulder.add(rightUpperMesh);
 
     const rightElbow = new THREE.Group();
     rightElbow.position.set(0, -0.18, 0);
-    rightElbow.rotation.x = -0.68; // bends forearm forward-downward to hold lantern cleanly ahead
+    rightElbow.rotation.set(-0.80, -0.06, -0.12);
     rightShoulder.add(rightElbow);
 
     const rightCuff = new THREE.Mesh(cuffGeo, materials.explorerTunic);
     const rightForearmMesh = new THREE.Mesh(forearmGeo, materials.explorerSkin);
     rightForearmMesh.castShadow = true;
+    rightForearmMesh.receiveShadow = false;
     rightElbow.add(rightCuff, rightForearmMesh);
 
-    // Sculpted gripping right hand at wrist tip (0, -0.19, 0)
     const rightWristGrip = new THREE.Group();
     rightWristGrip.position.set(0, -0.19, 0.0);
     rightElbow.add(rightWristGrip);
@@ -1545,26 +1887,29 @@
     gripFingers.position.set(0, -0.010, 0.012);
     const gripThumb = new THREE.Mesh(new THREE.SphereGeometry(0.024, 14, 12), materials.explorerSkin);
     gripThumb.scale.set(0.85, 0.85, 1.35);
-    gripThumb.position.set(-0.038, 0.004, 0.022);
+    gripThumb.position.set(0.038, 0.004, 0.022);
     rightWristGrip.add(gripPalm, gripFingers, gripThumb);
 
-    // Pendulum suspension pivot right inside the gripped hand -> hangs vertically in world gravity!
+    // Short-range Right-Shoulder Lantern Rim / Bounce Light (illuminates lantern-side hat/hair/scarf/poncho/pack, leaves left side in cave shadow!)
+    const lanternBounceLight = new THREE.PointLight(CaveTextures.oklchToHex(0.85, 0.145, 96), 2.35, 2.25, 2.0);
+    lanternBounceLight.castShadow = false;
+    lanternBounceLight.position.set(-0.54, 1.26, -0.28);
+    rig.add(lanternBounceLight);
+
+    // Pendulum suspension pivot inside gripped hand -> aligned to world vertical gravity in main.js
     const lanternPendulumPivot = new THREE.Group();
     lanternPendulumPivot.position.set(0, -0.008, 0.012);
     rightWristGrip.add(lanternPendulumPivot);
 
-    // Lantern jar center sits 0.225m below the top apex of the brass bail so the hand literally holds the bail!
     const lanternJarGroup = new THREE.Group();
     lanternJarGroup.position.set(0, -0.225, 0);
     lanternPendulumPivot.add(lanternJarGroup);
 
-    // Forged Brass Bail Handle (top apex at y = +0.225 -> meets gripFingers at (0,0,0) of pendulum pivot!)
     const bail = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.013, 16, 28, Math.PI), materials.lanternBrass);
     bail.position.y = 0.13;
-    bail.castShadow = false; // Zero self-shadowing on internal lantern PointLight!
+    bail.castShadow = false;
     lanternJarGroup.add(bail);
 
-    // Brass suspension ears, ventilator chimney cap, 4 protective cage rods & contoured base
     const capGeo = createLatheFromBottomToTop([
       [0.005, 0.095],
       [0.106, 0.098],
@@ -1610,21 +1955,21 @@
     jarGlass.renderOrder = 3;
     lanternJarGroup.add(jarGlass);
 
-    // Physical inverse-square (decay = 2.0!) shadow-casting Lantern PointLight
-    const lanternLight = new THREE.PointLight(CaveTextures.oklchToHex(0.85, 0.155, 79), 7.6, 10.5, 2.0);
+    // Warm Golden-Chartreuse Lantern PointLight (hue = 94, blending 36 jar fireflies + brass frame!)
+    const lanternLight = new THREE.PointLight(CaveTextures.oklchToHex(0.85, 0.150, 94), 7.6, 10.5, 2.0);
     lanternLight.position.set(0, 0.01, 0);
     lanternLight.castShadow = true;
-    lanternLight.shadow.mapSize.set(512, 512);
+    lanternLight.shadow.mapSize.set(1024, 1024);
     lanternLight.shadow.camera.near = 0.18;
     lanternLight.shadow.camera.far = 18.0;
-    lanternLight.shadow.bias = -0.0025;
+    lanternLight.shadow.bias = -0.0006;
     if ('normalBias' in lanternLight.shadow) {
-      lanternLight.shadow.normalBias = 0.02;
+      lanternLight.shadow.normalBias = 0.018;
     }
     lanternJarGroup.add(lanternLight);
 
-    // Aimable Directional Lantern Beam SpotLight (shadow enabled dynamically while aiming!)
-    const beamSpot = new THREE.SpotLight(CaveTextures.oklchToHex(0.86, 0.145, 80), 0.0, 15.0, Math.PI / 5.2, 0.55, 1.8);
+    // Aimable Directional Lantern Beam SpotLight
+    const beamSpot = new THREE.SpotLight(CaveTextures.oklchToHex(0.86, 0.145, 96), 0.0, 15.0, Math.PI / 5.2, 0.55, 1.8);
     beamSpot.position.set(0, 0.03, 0);
     beamSpot.castShadow = false;
     beamSpot.shadow.mapSize.set(1024, 1024);
@@ -1640,9 +1985,10 @@
     root.add(beamTarget);
     beamSpot.target = beamTarget;
 
-    const coneGeo = new THREE.ConeGeometry(1.55, 6.2, 28, 1, true);
+    // Soft Silhouette-Fading Volumetric Beam Cone (16 height segments + -PI/2 rotation so +Z points forward at lookAt target!)
+    const coneGeo = new THREE.ConeGeometry(1.55, 6.2, 32, 16, true);
     coneGeo.translate(0, -3.1, 0);
-    coneGeo.rotateX(Math.PI * 0.5);
+    coneGeo.rotateX(-Math.PI * 0.5);
     const beamConeMesh = new THREE.Mesh(coneGeo, materials.lanternBeamCone);
     beamConeMesh.visible = false;
     beamConeMesh.renderOrder = 4;
@@ -1669,12 +2015,14 @@
       backpackLight,
       rightShoulder,
       rightElbow,
+      rightWristGrip,
       leftShoulder,
       leftElbow,
       lanternArm: rightShoulder,
       lanternPendulumPivot,
       lanternJarGroup,
       lanternLight,
+      lanternBounceLight,
       beamSpot,
       beamTarget,
       beamConeMesh,
@@ -1693,12 +2041,12 @@
     const dummy = new THREE.Object3D();
     const colorTmp = new THREE.Color();
 
-    // 1. Deep Abyssal Safety Sky Vault behind sculpted 3D cavern enclosure
+    // 1. Deep Abyssal Safety Sky Vault
     const skyDome = new THREE.Mesh(new THREE.SphereGeometry(148, 28, 20), materials.skyVault);
     skyDome.position.set(0, 0, -48);
     scene.add(skyDome);
 
-    // 2. Sculpted Cavern Base Floor with Vertex-Color Ambient Occlusion & Exact `getFloorHeight`
+    // 2. Sculpted Cavern Base Floor with Vertex-Color Ambient Occlusion
     const floorGeo = new THREE.PlaneGeometry(24, 130, 76, 228);
     floorGeo.rotateX(-Math.PI / 2);
     const posAttr = floorGeo.attributes.position;
@@ -1706,12 +2054,11 @@
 
     for (let i = 0; i < posAttr.count; i++) {
       const x = posAttr.getX(i);
-      const z = posAttr.getZ(i) - 48; // spans Z = +17 down to -113
+      const z = posAttr.getZ(i) - 48;
       posAttr.setZ(i, z);
       const y = getFloorHeight(x, z);
       posAttr.setY(i, y);
 
-      // Bake vertex-color AO: darker along wall skirts, chasm trenches, and lake floor
       const absX = Math.abs(x);
       let aoShade = 0.94 - smoothstepLocal(2.6, 6.4, absX) * 0.56;
       if (y < -0.25) {
@@ -1719,9 +2066,9 @@
       }
       const patch = 0.90 + 0.14 * Math.sin(x * 0.55 - z * 0.22);
       const vShade = Math.max(0.10, Math.min(1.0, aoShade * patch));
-      floorColors[i * 3] = vShade * 0.96;
-      floorColors[i * 3 + 1] = vShade * 0.98;
-      floorColors[i * 3 + 2] = vShade * 1.02;
+      floorColors[i * 3] = vShade * 0.98;
+      floorColors[i * 3 + 1] = vShade * 0.97;
+      floorColors[i * 3 + 2] = vShade * 0.94;
     }
     floorGeo.setAttribute('color', new THREE.BufferAttribute(floorColors, 3));
     floorGeo.computeVertexNormals();
@@ -1729,78 +2076,75 @@
     floorMesh.receiveShadow = true;
     worldGroup.add(floorMesh);
 
-    function smoothstepLocal(e0, e1, v) {
-      const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0)));
-      return t * t * (3 - 2 * t);
+    // Shared Ceiling Vault Surface Evaluator (shared by ceilingMesh AND 220 ceiling glowworm constellations!)
+    function evaluateCeilingVaultPoint(fu, z, outPt) {
+      const toStage2 = smoothstepLocal(-21.0, -31.0, z);
+      const toStage3 = smoothstepLocal(-62.0, -72.0, z);
+      const apseClose = smoothstepLocal(-105.0, -113.8, z);
+
+      let crownH = 5.25 + toStage2 * 2.85 + toStage3 * 3.95;
+      crownH += Math.sin(z * 0.24) * 0.45 + Math.cos(z * 0.53) * 0.28;
+      crownH *= (1.0 - apseClose * 0.88);
+
+      let halfSpanX = 7.4 + toStage2 * 2.1 + toStage3 * 1.4;
+      halfSpanX *= (1.0 - apseClose * 0.85);
+
+      const archTheta = fu * Math.PI;
+      const cosT = Math.cos(archTheta);
+      const sinT = Math.sin(archTheta);
+
+      const rib =
+        Math.sin(z * 0.42 + archTheta * 3.0) * 0.42 +
+        Math.cos(z * 0.88 - archTheta * 5.0) * 0.26 +
+        Math.sin(z * 1.65 + archTheta * 9.0) * 0.14;
+      const pocket = Math.max(0, Math.sin(z * 0.61 + archTheta * 4.0));
+
+      outPt.x = cosT * (halfSpanX + rib * 0.55);
+      outPt.y = -0.9 + Math.pow(sinT, 0.76) * (crownH + 0.9) + rib * 0.48 * sinT;
+      outPt.z = z;
+      outPt.sinT = sinT;
+      outPt.pocket = pocket;
+      outPt.archTheta = archTheta;
+      return outPt;
     }
 
-    // 3. Continuous 3-Stage 3D Cave Ceiling Dome (`ceilingMesh`) + Apse Back Cliff + Stage 2 Skylight Fissures
-    // Eliminates the empty flat background at top/back of screen across all 3 stages!
-    (function buildCaveCeilingDome() {
-      const uSegs = 44; // cross-section arch from right base -> crown -> left base
-      const vSegs = 176; // Z = +16 down to -114
+    // 3. Continuous 3-Stage 3D Cave Ceiling Dome + Stage 2 Moonlit Emerald Skylight Fissures + 220 Ceiling Glowworms
+    (function buildCaveCeilingAndGlowworms() {
+      const uSegs = 44;
+      const vSegs = 176;
       const verts = [];
       const uvs = [];
       const cols = [];
       const indices = [];
+      const pt = { x: 0, y: 0, z: 0, sinT: 0, pocket: 0, archTheta: 0 };
 
       for (let iv = 0; iv <= vSegs; iv++) {
         const fv = iv / vSegs;
         const z = 16.0 - fv * 130.0;
 
-        // Stage-dependent cavern crown height & width:
-        // Stage 1 (+16..-26): intimate low ceiling 4.8..6.1m
-        // Stage 2 (-26..-66): broad lake cavern vault 6.9..9.2m
-        // Stage 3 (-66..-114): soaring cathedral dome 8.8..13.4m tapering down into back apse wall at Z=-114
-        const toStage2 = smoothstepLocal(-21.0, -31.0, z);
-        const toStage3 = smoothstepLocal(-62.0, -72.0, z);
-        const apseClose = smoothstepLocal(-105.0, -113.8, z);
-
-        let crownH = 5.25 + toStage2 * 2.85 + toStage3 * 3.95;
-        crownH += Math.sin(z * 0.24) * 0.45 + Math.cos(z * 0.53) * 0.28;
-        crownH *= (1.0 - apseClose * 0.88);
-
-        let halfSpanX = 7.4 + toStage2 * 2.1 + toStage3 * 1.4;
-        halfSpanX *= (1.0 - apseClose * 0.85);
-
         for (let iu = 0; iu <= uSegs; iu++) {
           const fu = iu / uSegs;
-          const archTheta = fu * Math.PI; // 0 (right wall base) -> PI/2 (crown) -> PI (left wall base)
-          const cosT = Math.cos(archTheta);
-          const sinT = Math.sin(archTheta);
+          evaluateCeilingVaultPoint(fu, z, pt);
 
-          // Sculpted rock vault ribs & pockets
-          const rib =
-            Math.sin(z * 0.42 + archTheta * 3.0) * 0.42 +
-            Math.cos(z * 0.88 - archTheta * 5.0) * 0.26 +
-            Math.sin(z * 1.65 + archTheta * 9.0) * 0.14;
-          const pocket = Math.max(0, Math.sin(z * 0.61 + archTheta * 4.0));
-
-          const x = cosT * (halfSpanX + rib * 0.55);
-          // Arch profile starts below floor (-0.9m) at side walls and rises to crownH
-          const archShape = Math.pow(sinT, 0.76);
-          const y = -0.9 + archShape * (crownH + 0.9) + rib * 0.48 * sinT;
-
-          verts.push(x, y, z);
+          verts.push(pt.x, pt.y, pt.z);
           uvs.push(fu * 5.5, fv * 22.0);
 
-          // Deep pocket vertex-color AO (crown crevices drop to dark L ~0.04..0.10, lower ribs catch bounce)
-          let cR = 0.22 + (1.0 - sinT) * 0.32 - pocket * 0.15;
-          let cG = 0.23 + (1.0 - sinT) * 0.32 - pocket * 0.15;
-          let cB = 0.27 + (1.0 - sinT) * 0.34 - pocket * 0.14;
+          let cR = 0.24 + (1.0 - pt.sinT) * 0.34 - pt.pocket * 0.15;
+          let cG = 0.24 + (1.0 - pt.sinT) * 0.33 - pt.pocket * 0.15;
+          let cB = 0.23 + (1.0 - pt.sinT) * 0.31 - pt.pocket * 0.14;
 
-          // Stage 2 high ceiling skylight fissures leaking subtle cool moonlight cyan!
-          if (z < -30 && z > -61 && Math.abs(archTheta - Math.PI * 0.5) < 0.24) {
+          // Stage 2 high ceiling skylight fissures leaking subtle moonlit emerald-jade (hue ~ 156)!
+          if (z < -30 && z > -61 && Math.abs(pt.archTheta - Math.PI * 0.5) < 0.24) {
             const skyPulse = Math.pow(Math.max(0, Math.sin((z + 30) * 0.38)), 6.0);
-            cR += skyPulse * 0.22;
-            cG += skyPulse * 0.42;
-            cB += skyPulse * 0.58;
+            cR += skyPulse * 0.16;
+            cG += skyPulse * 0.44;
+            cB += skyPulse * 0.32;
           }
 
           cols.push(
             Math.max(0.04, Math.min(0.95, cR)),
             Math.max(0.04, Math.min(0.95, cG)),
-            Math.max(0.05, Math.min(1.0, cB))
+            Math.max(0.04, Math.min(0.95, cB))
           );
         }
       }
@@ -1812,7 +2156,6 @@
           const b = a + 1;
           const c = (iv + 1) * stride + iu;
           const d = c + 1;
-          // Inward-facing winding (normals point toward cave interior (0, 1.5, z))
           indices.push(a, b, c);
           indices.push(b, d, c);
         }
@@ -1829,35 +2172,121 @@
       ceilingMesh.receiveShadow = true;
       worldGroup.add(ceilingMesh);
 
-      // Stage 2 Distant Ceiling Skylight Fissure Glow Slits (3 subtle cool cyan cracks high at y ~ 8.4m)
+      // Stage 2 Distant Ceiling Skylight Fissure Glow Slits (harmonized moonlit emerald-jade hue = 156) + lake water reflections
       const skySlitMat = new THREE.MeshBasicMaterial({
-        color: CaveTextures.oklchToHex(0.62, 0.095, 214),
+        color: CaveTextures.oklchToHex(0.62, 0.09, 156),
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.38,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         fog: true
       });
+      const lakeSkyPoolMat = materials.puddleReflectGlow.clone();
+      lakeSkyPoolMat.color.setHex(CaveTextures.oklchToHex(0.64, 0.11, 156));
+      lakeSkyPoolMat.opacity = 0.16;
+      const lakeSkyQuad = new THREE.PlaneGeometry(3.2, 2.2);
+      lakeSkyQuad.rotateX(-Math.PI / 2);
+
       [-34.5, -45.5, -54.5].forEach((sz, idx) => {
+        const sx = (idx - 1) * 1.1;
         const slit = new THREE.Mesh(createJaggedFissureGeometry(), skySlitMat);
-        slit.position.set((idx - 1) * 1.1, 8.35, sz);
+        slit.position.set(sx, 8.35, sz);
         slit.rotation.set(Math.PI * 0.5, 0, 0.35 + idx * 0.4);
         slit.scale.set(2.4, 3.6, 1.0);
         worldGroup.add(slit);
+
+        const waterPool = new THREE.Mesh(lakeSkyQuad, lakeSkyPoolMat);
+        waterPool.position.set(sx * 0.85, -0.206, sz);
+        waterPool.renderOrder = 3;
+        worldGroup.add(waterPool);
       });
+
+      // 220 Ceiling Glowworm (Hikarigoke / Cave Glowworm) Constellations eliminating empty black background at top/depth!
+      const GLOWWORM_COUNT = 220;
+      const gwCoreGeo = new THREE.SphereGeometry(0.024, 8, 6);
+      const gwCoreMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        fog: true,
+        toneMapped: true
+      });
+      const gwHaloGeo = new THREE.PlaneGeometry(0.22, 0.22);
+      const gwHaloMat = new THREE.MeshBasicMaterial({
+        map: materials.fireflyHalo.map,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: true,
+        toneMapped: true,
+        side: THREE.DoubleSide
+      });
+
+      const gwCores = new THREE.InstancedMesh(gwCoreGeo, gwCoreMat, GLOWWORM_COUNT);
+      const gwHalos = new THREE.InstancedMesh(gwHaloGeo, gwHaloMat, GLOWWORM_COUNT);
+      gwCores.castShadow = gwHalos.castShadow = false;
+
+      for (let i = 0; i < GLOWWORM_COUNT; i++) {
+        const strand = i % 5;
+        const frac = i / GLOWWORM_COUNT;
+        const gz = 10.0 - frac * 119.5 + (seededHash(i * 5.7) - 0.5) * 1.4;
+        // Sinuous constellation veins across upper ceiling vault (fu in 0.26 .. 0.74)
+        const baseFu = 0.30 + (strand / 4) * 0.40 + Math.sin(gz * 0.14 + strand * 1.3) * 0.07;
+        const fu = Math.max(0.22, Math.min(0.78, baseFu + (seededHash(i * 9.3) - 0.5) * 0.045));
+        evaluateCeilingVaultPoint(fu, gz, pt);
+
+        const gx = pt.x;
+        const gy = pt.y - 0.11;
+        const sc = 0.70 + seededHash(i * 13.1) * 0.75;
+
+        dummy.position.set(gx, gy, gz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(sc);
+        dummy.updateMatrix();
+        gwCores.setMatrixAt(i, dummy.matrix);
+
+        // Slight tilt facing downward-forward toward rear camera
+        dummy.rotation.set(0.52, 0, 0);
+        dummy.scale.set(sc, sc, 1.0);
+        dummy.updateMatrix();
+        gwHalos.setMatrixAt(i, dummy.matrix);
+
+        const gwHue = 124 + seededHash(i * 3.9) * 16;
+        const gwL = 0.74 + seededHash(i * 7.7) * 0.16;
+        colorTmp.setHex(CaveTextures.oklchToHex(gwL, 0.20, gwHue));
+        gwCores.setColorAt(i, colorTmp);
+        gwHalos.setColorAt(i, colorTmp);
+      }
+      gwCores.instanceMatrix.needsUpdate = true;
+      gwHalos.instanceMatrix.needsUpdate = true;
+      if (gwCores.instanceColor) gwCores.instanceColor.needsUpdate = true;
+      if (gwHalos.instanceColor) gwHalos.instanceColor.needsUpdate = true;
+      worldGroup.add(gwCores, gwHalos);
     })();
 
-    // 4. Multi-Hierarchy Rock Formations (4 Sculpted Prototypes: 44 Macro Walls + 52 Midground Buttresses + 110 Talus + 48 Transverse Arch Stones)
+    // 4. Multi-Hierarchy Rock Formations (4 Sculpted Creased-Normal Prototypes + Portal Arch Buttresses)
     const rockProtoWall = createSculptedRockPrototype(0);
     const rockProtoButtress = createSculptedRockPrototype(1);
     const rockProtoTalus = createSculptedRockPrototype(2);
     const rockProtoArch = createSculptedRockPrototype(3);
 
+    // Natural sedimentary cave rock tints: 55% ochre-brown travertine/sandstone, 30% dark umber-brown, 15% mossy warm-gray
     const applyRockTint = (instMesh, idx, seed, darkBias = 0) => {
-      const warmMix = seededHash(seed * 3.7);
-      const hue = warmMix > 0.62 ? (64 + seededHash(seed + 1.1) * 14) : (244 + seededHash(seed + 2.3) * 20);
-      const L = Math.max(0.32, Math.min(0.86, 0.64 + (seededHash(seed + 5.9) - 0.5) * 0.24 - darkBias));
-      const C = warmMix > 0.62 ? 0.045 : 0.032;
+      const roll = seededHash(seed * 3.7);
+      let hue, C, L;
+      if (roll < 0.55) {
+        hue = 56 + seededHash(seed + 1.1) * 22;
+        C = 0.048 + seededHash(seed + 4.2) * 0.024;
+        L = Math.max(0.28, 0.56 + seededHash(seed + 5.9) * 0.20 - darkBias);
+      } else if (roll < 0.85) {
+        hue = 38 + seededHash(seed + 2.3) * 18;
+        C = 0.038 + seededHash(seed + 6.4) * 0.020;
+        L = Math.max(0.24, 0.46 + seededHash(seed + 7.1) * 0.18 - darkBias);
+      } else {
+        hue = 105 + seededHash(seed + 3.7) * 30;
+        C = 0.022 + seededHash(seed + 8.5) * 0.016;
+        L = Math.max(0.26, 0.50 + seededHash(seed + 9.3) * 0.18 - darkBias);
+      }
       colorTmp.setHex(CaveTextures.oklchToHex(L, C, hue));
       instMesh.setColorAt(idx, colorTmp);
     };
@@ -1893,7 +2322,7 @@
     if (rockWallInstances.instanceColor) rockWallInstances.instanceColor.needsUpdate = true;
     worldGroup.add(rockWallInstances);
 
-    // (4b) 52 Midground Alternating Rock Ledges & Buttresses (|x| = 2.9 .. 5.2m, framing midground depth without blocking paths!)
+    // (4b) 52 Midground Alternating Rock Ledges & Buttresses
     const BUTTRESS_COUNT = 52;
     const rockButtressInstances = new THREE.InstancedMesh(rockProtoButtress, materials.caveRock, BUTTRESS_COUNT);
     rockButtressInstances.castShadow = true;
@@ -1902,7 +2331,6 @@
       const side = i % 2 === 0 ? -1 : 1;
       const z = 9.5 - (i / (BUTTRESS_COUNT - 1)) * 113.0;
 
-      // Respect right sneak tunnel (Stage 1: z in [-14.2..-25.0], x > 1.9), Stage 2 right sneak channel, & Stage 3 outer bridges
       const inS1RightSneak = side > 0 && z < -13.8 && z > -25.2;
       const inS2RightSneak = side > 0 && z < -50.5 && z > -61.5;
       const inS3Bridges = z < -81.0 && z > -96.2;
@@ -1914,12 +2342,10 @@
       let y = getFloorHeight(x, z) + sy * 0.42;
 
       if (inS1RightSneak || inS2RightSneak || inS3Bridges) {
-        // Elevate into an overhanging rock brow arch (y = 3.0..4.1m) so players walk smoothly underneath while seeing rich midground rock!
         x = side * (3.2 + seededHash(i * 3.9) * 1.3);
         y = 3.15 + seededHash(i * 15.7) * 0.95;
         sy = 0.95 + seededHash(i * 2.7) * 0.65;
       } else if (z < -27.5 && z > -65.0) {
-        // Lake rocky sea-stack outcrops flanking the raft route
         x = side * (4.15 + seededHash(i * 5.7) * 1.35);
         y = -0.35 + sy * 0.48;
       }
@@ -1939,7 +2365,7 @@
     if (rockButtressInstances.instanceColor) rockButtressInstances.instanceColor.needsUpdate = true;
     worldGroup.add(rockButtressInstances);
 
-    // (4c) 16 Transverse Overhead Rock Arch Ribs (16 arches x 3 stones = 48 instances framing foreground/midground top!)
+    // (4c) 16 Asymmetric Transverse Overhead Rock Arch Ribs (individually varied keystones & haunches — zero clone look!)
     const ARCH_COUNT = 16;
     const ARCH_STONES = ARCH_COUNT * 3;
     const archRibInstances = new THREE.InstancedMesh(rockProtoArch, materials.caveRock, ARCH_STONES);
@@ -1947,23 +2373,46 @@
     archRibInstances.receiveShadow = true;
     const archZList = [5.2, -2.5, -10.5, -18.4, -26.4, -34.0, -43.0, -51.5, -58.2, -65.8, -72.5, -79.5, -86.1, -93.0, -100.8, -106.5];
     for (let a = 0; a < ARCH_COUNT; a++) {
-      const az = archZList[a];
+      const az = archZList[a] + (seededHash(a * 3.7) - 0.5) * 0.55;
       const isS2 = az < -26.5 && az >= -65.8;
       const isS3 = az < -65.8;
-      const archH = isS3 ? 6.8 + (a % 3) * 0.9 : (isS2 ? 5.8 + (a % 2) * 0.7 : 4.35 + (a % 2) * 0.45);
+      const archH = isS3
+        ? (6.7 + seededHash(a * 5.1) * 1.9)
+        : (isS2 ? (5.6 + seededHash(a * 5.1) * 1.2) : (4.25 + seededHash(a * 5.1) * 0.85));
       const span = isS3 ? 5.6 : (isS2 ? 5.8 : 4.5);
+      const asym = (a % 2 === 0 ? 1 : -1) * (0.28 + seededHash(a * 9.3) * 0.42);
 
-      // Left haunch, Crown keystone, Right haunch
       const subSpecs = [
-        { x: -span * 0.72, y: archH - 0.85, rz: -0.58, sx: 2.2, sy: 1.15, sz: 1.35 },
-        { x: (a % 2 === 0 ? 0.35 : -0.35), y: archH, rz: 0.05, sx: 2.6, sy: 1.05, sz: 1.45 },
-        { x: span * 0.72, y: archH - 0.85, rz: 0.58, sx: 2.2, sy: 1.15, sz: 1.35 }
+        {
+          x: -span * (0.68 + seededHash(a * 2.1) * 0.12),
+          y: archH - 0.65 - seededHash(a * 4.7) * 0.45,
+          rz: -0.50 - seededHash(a * 6.3) * 0.22,
+          sx: 1.95 + seededHash(a * 8.1) * 0.55,
+          sy: 1.0 + seededHash(a * 10.3) * 0.35,
+          sz: 1.2 + seededHash(a * 11.7) * 0.4
+        },
+        {
+          x: asym,
+          y: archH + (seededHash(a * 7.9) - 0.5) * 0.22,
+          rz: (a % 2 === 0 ? 0.09 : -0.11) + (seededHash(a * 12.9) - 0.5) * 0.12,
+          sx: 2.35 + seededHash(a * 14.1) * 0.60,
+          sy: 0.92 + seededHash(a * 15.3) * 0.32,
+          sz: 1.28 + seededHash(a * 16.7) * 0.42
+        },
+        {
+          x: span * (0.68 + seededHash(a * 3.3) * 0.12),
+          y: archH - 0.65 - seededHash(a * 5.9) * 0.45,
+          rz: 0.50 + seededHash(a * 7.1) * 0.22,
+          sx: 1.95 + seededHash(a * 9.9) * 0.55,
+          sy: 1.0 + seededHash(a * 11.1) * 0.35,
+          sz: 1.2 + seededHash(a * 13.5) * 0.4
+        }
       ];
       for (let k = 0; k < 3; k++) {
         const idx = a * 3 + k;
         const sp = subSpecs[k];
-        dummy.position.set(sp.x, sp.y, az);
-        dummy.rotation.set((seededHash(idx * 4.1) - 0.5) * 0.18, (seededHash(idx * 6.7) - 0.5) * 0.35, sp.rz);
+        dummy.position.set(sp.x, sp.y, az + (k - 1) * 0.14);
+        dummy.rotation.set((seededHash(idx * 4.1) - 0.5) * 0.22, (seededHash(idx * 6.7) - 0.5) * 0.48, sp.rz);
         dummy.scale.set(sp.sx, sp.sy, sp.sz);
         dummy.updateMatrix();
         archRibInstances.setMatrixAt(idx, dummy.matrix);
@@ -1974,7 +2423,37 @@
     if (archRibInstances.instanceColor) archRibInstances.instanceColor.needsUpdate = true;
     worldGroup.add(archRibInstances);
 
-    // (4d) 110 Wall-Base & Pedestal Scree / Talus Boulders (0.25..0.85m, clustered in natural groups of 3..5!)
+    // (4d) Stage Boundary Portal Arch Buttresses (Z = -25.5 Lake Portal & Z = -65.0 Cathedral Portal)
+    // Creates strong foreground/midground/background silhouette layering framing distant lake & cathedral glow!
+    const portalSpecs = [
+      // Stage 1 -> Stage 2 Subterranean Lake Portal (Z ~ -25.5, clear central dock passage x in [-2.3, +2.3])
+      { x: -3.55, y: 1.65, z: -25.5, rx: 0.08, ry: 0.42, rz: -0.24, sx: 1.65, sy: 2.85, sz: 1.55 },
+      { x: 3.65,  y: 1.75, z: -25.4, rx: -0.06, ry: -0.55, rz: 0.22, sx: 1.58, sy: 2.95, sz: 1.52 },
+      { x: -1.85, y: 3.95, z: -25.5, rx: 0.12, ry: 0.18, rz: -0.68, sx: 2.15, sy: 1.15, sz: 1.45 },
+      { x: 1.95,  y: 4.08, z: -25.4, rx: -0.10, ry: -0.22, rz: 0.64, sx: 2.25, sy: 1.10, sz: 1.42 },
+      // Stage 2 -> Stage 3 Grand Crystal Hall Portal (Z ~ -65.0, clear exit dock passage x in [-2.4, +2.4])
+      { x: -3.85, y: 1.95, z: -65.0, rx: 0.06, ry: 0.36, rz: -0.20, sx: 1.85, sy: 3.45, sz: 1.68 },
+      { x: 3.75,  y: 1.88, z: -65.1, rx: -0.08, ry: -0.44, rz: 0.22, sx: 1.80, sy: 3.35, sz: 1.65 },
+      { x: -2.05, y: 4.85, z: -65.0, rx: 0.10, ry: 0.20, rz: -0.62, sx: 2.45, sy: 1.25, sz: 1.55 },
+      { x: 2.15,  y: 4.98, z: -65.1, rx: -0.09, ry: -0.18, rz: 0.58, sx: 2.40, sy: 1.22, sz: 1.52 }
+    ];
+    const portalInstances = new THREE.InstancedMesh(rockProtoWall, materials.caveRock, portalSpecs.length);
+    portalInstances.castShadow = true;
+    portalInstances.receiveShadow = true;
+    for (let i = 0; i < portalSpecs.length; i++) {
+      const ps = portalSpecs[i];
+      dummy.position.set(ps.x, ps.y, ps.z);
+      dummy.rotation.set(ps.rx, ps.ry, ps.rz);
+      dummy.scale.set(ps.sx, ps.sy, ps.sz);
+      dummy.updateMatrix();
+      portalInstances.setMatrixAt(i, dummy.matrix);
+      applyRockTint(portalInstances, i, i + 920, 0.10);
+    }
+    portalInstances.instanceMatrix.needsUpdate = true;
+    if (portalInstances.instanceColor) portalInstances.instanceColor.needsUpdate = true;
+    worldGroup.add(portalInstances);
+
+    // (4e) 110 Wall-Base & Pedestal Scree / Talus Boulders
     const TALUS_COUNT = 110;
     const talusInstances = new THREE.InstancedMesh(rockProtoTalus, materials.caveRock, TALUS_COUNT);
     talusInstances.castShadow = false;
@@ -1985,7 +2464,6 @@
       const side = clusterId % 2 === 0 ? -1 : 1;
       let cz = 8.2 - (clusterId / 27) * 110.0;
       if (cz < -27.2 && cz > -65.2) {
-        // Group around lake shore docks & rock islands
         cz = (clusterId % 2 === 0) ? (-25.6 - (clusterId % 3) * 0.6) : (-66.2 - (clusterId % 4) * 1.2);
       }
       const cx = side * (3.85 + seededHash(clusterId * 9.1) * 1.55);
@@ -2008,9 +2486,8 @@
     if (talusInstances.instanceColor) talusInstances.instanceColor.needsUpdate = true;
     worldGroup.add(talusInstances);
 
-    // 5. Midground Puddle Coordinates (Defined early so nearby flagstones turn dark wet basalt!)
+    // 5. Midground Puddle Coordinates
     const puddleCoords = [
-      // Stage 1 (7 puddles)
       { x: 0.55,  z: 2.5,   rx: 0.95, rz: 0.78 },
       { x: -0.85, z: -1.6,  rx: 1.18, rz: 0.92 },
       { x: 0.75,  z: -5.8,  rx: 1.05, rz: 0.86 },
@@ -2018,7 +2495,6 @@
       { x: 0.88,  z: -13.7, rx: 0.98, rz: 0.82 },
       { x: 3.05,  z: -17.1, rx: 0.86, rz: 0.76 },
       { x: -0.25, z: -25.1, rx: 1.24, rz: 0.90 },
-      // Stage 3 (5 puddles)
       { x: 0.42,  z: -67.8, rx: 1.28, rz: 0.96 },
       { x: -1.05, z: -72.0, rx: 1.15, rz: 0.88 },
       { x: 0.92,  z: -76.8, rx: 1.38, rz: 1.05 },
@@ -2026,71 +2502,249 @@
       { x: 0.15,  z: -96.4, rx: 1.45, rz: 1.08 }
     ];
 
-    // 6. 300 Non-Uniform 3D Beveled Polygonal Flagstones (3 geometries x 100 instances = 300)
+    // 6. 300 Route-Aligned Staggered Stepping Stones (沢飛び・千鳥・延段 Layout — Zero Random Off-Path Scatter!)
     const flagGeos = [
       createIrregularFlagstoneGeometry(5, 11.4),
       createIrregularFlagstoneGeometry(6, 29.8),
       createIrregularFlagstoneGeometry(7, 53.2)
     ];
+    const flagSides = [5, 6, 7];
     const flagBuckets = [[], [], []];
 
-    // Generate 300 organic crazy-paving coordinates across Stage 1 (+8.0..-26.0) & Stage 3 (-66.2..-101.0)
     const candidateStones = [];
-    let attemptSeed = 1;
-    while (candidateStones.length < 300 && attemptSeed < 4500) {
-      attemptSeed++;
-      const inStage1 = candidateStones.length < 168;
-      const z = inStage1
-        ? (8.0 - seededHash(attemptSeed * 3.1) * 34.0)
-        : (-66.2 - seededHash(attemptSeed * 3.7) * 34.8);
+    const tryAddPathStone = (x, z, radius, tangentYaw, stepIdx, seed, minGapFactor = 0.46) => {
+      // Skip Stage 1 open chasm (left of sneak tunnel) & Stage 2 lake & Stage 3 chasm
+      if (z < -18.25 && z > -24.05 && x < 2.22) return false;
+      if (z < -26.55 && z > -66.05) return false;
+      if (z < -86.05 && z > -95.25) return false;
 
-      // Determine path width band (wider at altar plaza & sneak forks)
-      let minX = -3.2;
-      let maxX = 3.2;
-      if (z < -18.1 && z > -24.3) {
-        // Stage 1 chasm: pave ONLY the solid right sneak tunnel floor (x in [2.25, 4.35])!
-        minX = 2.25;
-        maxX = 4.35;
-      } else if (z < -86.1 && z > -95.4) {
-        // Stage 3 chasm: bridged by 3 movable bridges, skip floor stones
-        continue;
-      } else if (z <= -95.4) {
-        minX = -4.2;
-        maxX = 4.2;
-      }
-      const x = minX + seededHash(attemptSeed * 7.3) * (maxX - minX);
-
-      // Size tier: hero slab (1.05..1.38m), medium stone (0.65..0.95m), small cobble (0.40..0.58m)
-      const tierRoll = seededHash(attemptSeed * 11.9);
-      const radius = tierRoll > 0.76
-        ? (1.05 + seededHash(attemptSeed * 13.7) * 0.33)
-        : (tierRoll > 0.30
-          ? (0.65 + seededHash(attemptSeed * 17.1) * 0.30)
-          : (0.40 + seededHash(attemptSeed * 19.3) * 0.18));
-
-      // Enforce natural joint spacing (0.06..0.18m mortar gap, zero overlap grid!)
-      let overlaps = false;
       for (let j = candidateStones.length - 1; j >= 0; j--) {
         const other = candidateStones[j];
-        if (Math.abs(other.z - z) > 1.8) continue;
-        const minDist = (radius + other.radius) * 0.50 + 0.07;
+        if (Math.abs(other.z - z) > 1.9) continue;
+        const minDist = (radius + other.radius) * minGapFactor + 0.065;
         const dx = other.x - x;
         const dz = other.z - z;
         if (dx * dx + dz * dz < minDist * minDist) {
-          overlaps = true;
-          break;
+          return false;
         }
       }
-      if (!overlaps) {
-        candidateStones.push({ x, z, radius, seed: attemptSeed });
+      candidateStones.push({ x, z, radius, tangentYaw, stepIdx, seed });
+      return true;
+    };
+
+    // (6a) Place 6 Key Threshold Slabs (役石, radius 0.96 .. 1.08m) at major forks & bridge/dock heads
+    const thresholdSpecs = [
+      { x: 0.0,   z: 6.55,   yaw: Math.PI, seed: 101 },
+      { x: 0.20,  z: -12.40, yaw: Math.PI, seed: 102 },
+      { x: -0.80, z: -18.10, yaw: Math.PI, seed: 103 },
+      { x: 0.0,   z: -26.25, yaw: Math.PI, seed: 104 },
+      { x: 0.0,   z: -66.35, yaw: Math.PI, seed: 105 },
+      { x: 0.0,   z: -80.20, yaw: Math.PI, seed: 106 }
+    ];
+    for (let t = 0; t < thresholdSpecs.length; t++) {
+      const ts = thresholdSpecs[t];
+      const rad = 0.96 + seededHash(ts.seed * 3.7) * 0.12;
+      tryAddPathStone(ts.x, ts.z, rad, ts.yaw, t, ts.seed, 0.44);
+    }
+
+    // Helper: Sample smooth curve into arc-length steps of pitch ~0.84m and lay Main Tread + Companion stones
+    let globalStepCounter = 10;
+    function laySteppingRouteCurve(evalCurveFn, sampleCount, pitchBase, companionProb, routeSalt) {
+      const pts = [];
+      let totalArc = 0;
+      for (let i = 0; i <= sampleCount; i++) {
+        const u = i / sampleCount;
+        const p = evalCurveFn(u);
+        if (i > 0) {
+          totalArc += Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z);
+        }
+        pts.push({ x: p.x, z: p.z, s: totalArc });
+      }
+
+      let cursorS = 0.15;
+      let localK = 0;
+      let sampleIdx = 0;
+      while (cursorS <= totalArc - 0.10 && candidateStones.length < 300) {
+        while (sampleIdx < pts.length - 2 && pts[sampleIdx + 1].s < cursorS) {
+          sampleIdx++;
+        }
+        const p0 = pts[sampleIdx];
+        const p1 = pts[sampleIdx + 1];
+        const segS = Math.max(0.0001, p1.s - p0.s);
+        const f = clamp01((cursorS - p0.s) / segS);
+        const cx = p0.x + (p1.x - p0.x) * f;
+        const cz = p0.z + (p1.z - p0.z) * f;
+
+        const tx = p1.x - p0.x;
+        const tz = p1.z - p0.z;
+        const tLen = Math.hypot(tx, tz) || 1.0;
+        const ux = tx / tLen;
+        const uz = tz / tLen;
+        // Normal vector perpendicular to forward tangent in XZ plane
+        const nx = -uz;
+        const nz = ux;
+        const tangentYaw = Math.atan2(ux, uz);
+
+        const seedA = routeSalt * 1000 + localK * 17 + 1;
+        const staggerSign = (localK % 2 === 0) ? 1 : -1;
+
+        // 1. Main Tread Stone (主踏み石: offset +-0.16..0.26m, uniform radius 0.74..0.88m)
+        const mainOff = staggerSign * (0.16 + seededHash(seedA * 2.3) * 0.10);
+        const mainRad = 0.74 + seededHash(seedA * 5.1) * 0.14;
+        tryAddPathStone(cx + nx * mainOff, cz + nz * mainOff, mainRad, tangentYaw, globalStepCounter++, seedA);
+
+        // 2. Companion Stone (添え石: opposite side -+0.54..0.68m, radius 0.48..0.60m)
+        if (seededHash(seedA * 7.9) < companionProb && candidateStones.length < 300) {
+          const compOff = -staggerSign * (0.54 + seededHash(seedA * 11.3) * 0.14);
+          const compRad = 0.48 + seededHash(seedA * 13.7) * 0.12;
+          tryAddPathStone(cx + nx * compOff, cz + nz * compOff, compRad, tangentYaw, globalStepCounter++, seedA + 500);
+        }
+
+        const jitterPitch = (seededHash(seedA * 19.1) - 0.5) * 0.10;
+        cursorS += pitchBase + jitterPitch;
+        localK++;
       }
     }
-    // Fill any remaining up to exact 300 along stone edges
+
+    // Route 1: Stage 1 Main Trunk (Z = +7.4 -> -12.4)
+    laySteppingRouteCurve((u) => {
+      const z = 7.4 - u * 19.8;
+      const sWave = Math.sin((z - 6.4) * 0.26) * 0.68;
+      const toFork = smoothstepLocal(-9.2, -12.4, z);
+      return { x: sWave * (1.0 - toFork) + 0.20 * toFork, z };
+    }, 96, 0.84, 0.82, 1);
+
+    // Route 2a: Stage 1 Left Stone Bridge Approach (Z = -12.4 -> -18.2)
+    laySteppingRouteCurve((u) => {
+      const z = -12.4 - u * 5.8;
+      const s = u * u * (3 - 2 * u);
+      return { x: 0.20 + (-0.80 - 0.20) * s, z };
+    }, 36, 0.82, 0.80, 2);
+
+    // Route 2b: Stage 1 Post-Bridge Landing to Dock (Z = -24.15 -> -26.35)
+    laySteppingRouteCurve((u) => {
+      const z = -24.15 - u * 2.20;
+      const s = u * u * (3 - 2 * u);
+      return { x: -0.80 + (0.0 - -0.80) * s, z };
+    }, 20, 0.80, 0.85, 3);
+
+    // Route 3: Stage 1 Right Shy Sneak Side-Route (Z = -12.4 -> -26.2 via right tunnel x = 3.25)
+    laySteppingRouteCurve((u) => {
+      const z = -12.4 - u * 13.8;
+      let x;
+      if (z > -16.2) {
+        const t = smoothstepLocal(-12.4, -16.2, z);
+        x = 0.20 + (3.22 - 0.20) * t;
+      } else if (z > -23.8) {
+        x = 3.25 + Math.sin((z + 16.2) * 0.55) * 0.12;
+      } else {
+        const t = smoothstepLocal(-23.8, -26.2, z);
+        x = 3.22 + (0.55 - 3.22) * t;
+      }
+      return { x, z };
+    }, 76, 0.84, 0.78, 4);
+
+    // Route 4: Stage 3 Grand Hall Main Approach (Z = -66.2 -> -80.2)
+    laySteppingRouteCurve((u) => {
+      const z = -66.2 - u * 14.0;
+      const fade = 1.0 - smoothstepLocal(-77.2, -80.2, z);
+      return { x: Math.sin((z + 66.2) * 0.30) * 0.72 * fade, z };
+    }, 72, 0.84, 0.84, 5);
+
+    // Route 5a: Stage 3 Central Solar Stair Approach (Z = -80.2 -> -85.9)
+    laySteppingRouteCurve((u) => ({ x: 0.0, z: -80.2 - u * 5.7 }), 28, 0.82, 0.80, 6);
+
+    // Route 5b: Stage 3 Left Moon Bridge Approach (Z = -80.2 -> -85.9, curving to x = -3.8)
+    laySteppingRouteCurve((u) => {
+      const s = u * u * (3 - 2 * u);
+      return { x: -3.80 * s, z: -80.2 - u * 5.7 };
+    }, 34, 0.84, 0.76, 7);
+
+    // Route 5c: Stage 3 Right Rainbow Slope Approach (Z = -80.2 -> -85.9, curving to x = +3.8)
+    laySteppingRouteCurve((u) => {
+      const s = u * u * (3 - 2 * u);
+      return { x: 3.80 * s, z: -80.2 - u * 5.7 };
+    }, 34, 0.84, 0.76, 8);
+
+    // Route 6a/b/c: Stage 3 Altar Landing Approaches (Z = -95.3 -> -98.6 from 3 bridges to Grand Altar Dais!)
+    [-3.8, 0.0, 3.8].forEach((startX, bIdx) => {
+      const endX = startX * 0.42;
+      laySteppingRouteCurve((u) => {
+        const s = u * u * (3 - 2 * u);
+        return { x: startX + (endX - startX) * s, z: -95.35 - u * 3.15 };
+      }, 20, 0.80, 0.78, 9 + bIdx);
+    });
+
+    // (6b) 3-Stone Branch Spurs to Wayside Ishidoro Stone Lanterns & Gem Pedestals (radius 0.44 .. 0.54m)
+    const spurTargets = [
+      // Land-based Stone Lanterns (Stage 1 & Stage 3)
+      { tx: -2.20, tz: 1.50,  fx: -0.65, fz: 1.95 },
+      { tx: 2.30,  tz: -11.5, fx: 0.55,  fz: -11.1 },
+      { tx: -2.10, tz: -24.8, fx: -0.65, fz: -24.6 },
+      { tx: -2.40, tz: -70.5, fx: -0.70, fz: -70.1 },
+      { tx: 2.50,  tz: -80.0, fx: 0.65,  fz: -79.7 },
+      // Land-based Gem Pedestals
+      { tx: -1.65, tz: -2.2,  fx: -0.55, fz: -1.8 },
+      { tx: 2.05,  tz: -8.2,  fx: 0.65,  fz: -7.8 },
+      { tx: -2.40, tz: -71.5, fx: -0.75, fz: -71.1 },
+      { tx: 2.40,  tz: -76.2, fx: 0.75,  fz: -75.8 }
+    ];
+    for (let s = 0; s < spurTargets.length && candidateStones.length < 300; s++) {
+      const sp = spurTargets[s];
+      const yaw = Math.atan2(sp.tx - sp.fx, sp.tz - sp.fz);
+      for (let k = 1; k <= 3 && candidateStones.length < 300; k++) {
+        const t = k / 3.3;
+        const bx = sp.fx + (sp.tx - sp.fx) * t;
+        const bz = sp.fz + (sp.tz - sp.fz) * t;
+        const rad = 0.44 + seededHash((s * 7 + k) * 9.1) * 0.10;
+        tryAddPathStone(bx, bz, rad, yaw, globalStepCounter++, 9000 + s * 10 + k, 0.42);
+      }
+    }
+
+    // (6c) Ceremonial Stepping Ring around the Grand Altar Dais (r = 4.78m around (0, -99.5), matching companion parade ring!)
+    const ringCount = 26;
+    for (let r = 0; r < ringCount && candidateStones.length < 300; r++) {
+      const ang = (r / ringCount) * Math.PI * 2;
+      const radR = 4.78 + (r % 2 === 0 ? 0.14 : -0.12);
+      const rx = Math.cos(ang) * radR;
+      const rz = -99.5 + Math.sin(ang) * radR;
+      if (rz > -95.35) continue;
+      const tangentYaw = Math.atan2(-Math.sin(ang), Math.cos(ang));
+      const stoneRad = 0.56 + seededHash(r * 13.3 + 400) * 0.16;
+      tryAddPathStone(rx, rz, stoneRad, tangentYaw, globalStepCounter++, 12000 + r, 0.42);
+    }
+
+    // (6d) Complete exact 300 count with tightly-tucked joint kerbstones nestled right along the existing route treads (never in off-path mud!)
+    const baseRouteLen = candidateStones.length;
+    let fillAttempt = 0;
+    while (candidateStones.length < 300 && fillAttempt < 1600) {
+      const anchor = candidateStones[fillAttempt % baseRouteLen];
+      fillAttempt++;
+      const sideSign = (fillAttempt % 2 === 0) ? 1 : -1;
+      const perpX = -Math.cos(anchor.tangentYaw);
+      const perpZ = Math.sin(anchor.tangentYaw);
+      const fwdX = Math.sin(anchor.tangentYaw);
+      const fwdZ = Math.cos(anchor.tangentYaw);
+      const latDist = sideSign * (anchor.radius * 0.56 + 0.34);
+      const fwdDist = (seededHash(fillAttempt * 6.7) - 0.5) * 0.46;
+      const kx = anchor.x + perpX * latDist + fwdX * fwdDist;
+      const kz = anchor.z + perpZ * latDist + fwdZ * fwdDist;
+      const kRad = 0.44 + seededHash(fillAttempt * 11.9) * 0.10;
+      tryAddPathStone(kx, kz, kRad, anchor.tangentYaw, globalStepCounter++, 15000 + fillAttempt, 0.42);
+    }
+
+    // Fallback safety in case exact 300 needs a few last altar-plaza kerb stones
     while (candidateStones.length < 300) {
       const idx = candidateStones.length;
-      const z = idx % 2 === 0 ? (7.5 - (idx % 32) * 0.95) : (-66.5 - (idx % 20) * 0.95);
-      const x = (idx % 2 === 0 ? -1 : 1) * (2.5 + seededHash(idx * 5.1) * 0.9);
-      candidateStones.push({ x, z, radius: 0.46 + seededHash(idx * 9.3) * 0.18, seed: idx + 5000 });
+      const ang = (idx / 16) * Math.PI * 2;
+      candidateStones.push({
+        x: Math.cos(ang) * 5.25,
+        z: -99.5 + Math.sin(ang) * 3.8,
+        radius: 0.46,
+        tangentYaw: ang,
+        stepIdx: idx,
+        seed: 20000 + idx
+      });
     }
 
     for (let i = 0; i < 300; i++) {
@@ -2100,6 +2754,7 @@
     const flagstoneMeshes = [];
     for (let b = 0; b < 3; b++) {
       const list = flagBuckets[b];
+      const sides = flagSides[b];
       const fMesh = new THREE.InstancedMesh(flagGeos[b], materials.flagstone, list.length);
       fMesh.castShadow = true;
       fMesh.receiveShadow = true;
@@ -2112,7 +2767,6 @@
         const slopeZ = -Math.atan2(hx - h0, 0.25);
         const slopeX = Math.atan2(hz - h0, 0.25);
 
-        // Check proximity to puddles or lake shore -> wet black basalt!
         let nearWet = (st.z < -24.0 && st.z > -27.5) || (st.z < -65.5 && st.z > -68.5);
         for (let p = 0; p < puddleCoords.length && !nearWet; p++) {
           const pd = puddleCoords[p];
@@ -2121,52 +2775,58 @@
           }
         }
 
-        // Exact flagstone top protrusion (0.018..0.046m above soil); depress beneath mirror puddles so water pools cleanly!
-        let extraLift = 0.018 + seededHash(st.seed * 4.3) * 0.028;
+        // Crisp 0.032..0.058m bevel relief above damp soil; submerged cleanly inside mirror puddles!
+        let extraLift = 0.032 + seededHash(st.seed * 4.3) * 0.026;
         for (let p = 0; p < puddleCoords.length; p++) {
           const pd = puddleCoords[p];
           const ex = (st.x - pd.x) / (pd.rx + st.radius * 0.45 + 0.12);
           const ez = (st.z - pd.z) / (pd.rz + st.radius * 0.45 + 0.12);
           if (ex * ex + ez * ez < 1.0) {
-            extraLift = 0.004; // Sits submerged beneath puddle water surface (+0.018m)!
+            extraLift = 0.004;
             break;
           }
         }
 
+        // Align stone face & joint flow along route tangent direction!
+        const stoneYaw =
+          st.tangentYaw +
+          (st.stepIdx % sides) * ((Math.PI * 2) / sides) +
+          (seededHash(st.seed * 8.1) - 0.5) * 0.32;
+
         dummy.position.set(st.x, h0 + extraLift, st.z);
         dummy.rotation.set(
-          slopeX + (seededHash(st.seed * 2.9) - 0.5) * 0.065,
-          seededHash(st.seed * 8.1) * Math.PI * 2,
-          slopeZ + (seededHash(st.seed * 6.3) - 0.5) * 0.065
+          slopeX + (seededHash(st.seed * 2.9) - 0.5) * 0.05,
+          stoneYaw,
+          slopeZ + (seededHash(st.seed * 6.3) - 0.5) * 0.05
         );
-        const sy = 0.75 + seededHash(st.seed * 12.7) * 0.55;
-        dummy.scale.set(st.radius, sy, st.radius * (0.86 + seededHash(st.seed * 15.1) * 0.28));
+        const sy = 0.86 + seededHash(st.seed * 12.7) * 0.46;
+        dummy.scale.set(
+          st.radius * (0.90 + seededHash(st.seed * 14.3) * 0.14),
+          sy,
+          st.radius * (1.00 + seededHash(st.seed * 15.1) * 0.16)
+        );
         dummy.updateMatrix();
         fMesh.setMatrixAt(i, dummy.matrix);
 
-        // Per-stone OKLCH color family (compensating for neutral-light texture albedo L~0.76)
+        // Preserve per-stone slate / sandstone / mossy stone / wet basalt individuality
         const fam = seededHash(st.seed * 17.7);
         let cL, cC, cH;
         if (nearWet || fam < 0.20) {
-          // Wet dark basalt (OKLCH 0.17..0.25 -> multiplier ~0.24..0.35)
-          cL = 0.24 + seededHash(st.seed + 1) * 0.11;
-          cC = 0.028;
-          cH = 255;
+          cL = 0.25 + seededHash(st.seed + 1) * 0.11;
+          cC = 0.024;
+          cH = 245;
         } else if (fam < 0.52) {
-          // Blue-gray slate (OKLCH 0.30..0.44 -> multiplier ~0.40..0.58)
-          cL = 0.40 + seededHash(st.seed + 2) * 0.18;
-          cC = 0.038;
-          cH = 248;
+          cL = 0.42 + seededHash(st.seed + 2) * 0.16;
+          cC = 0.032;
+          cH = 238;
         } else if (fam < 0.80) {
-          // Ochre sandstone (OKLCH 0.38..0.52 -> multiplier ~0.50..0.68)
-          cL = 0.50 + seededHash(st.seed + 3) * 0.18;
+          cL = 0.50 + seededHash(st.seed + 3) * 0.17;
           cC = 0.058;
           cH = 72;
         } else {
-          // Mossy damp stone (OKLCH 0.26..0.38 -> multiplier ~0.35..0.50)
-          cL = 0.35 + seededHash(st.seed + 4) * 0.15;
+          cL = 0.36 + seededHash(st.seed + 4) * 0.15;
           cC = 0.082;
-          cH = 146;
+          cH = 142;
         }
         colorTmp.setHex(CaveTextures.oklchToHex(cL, cC, cH));
         fMesh.setColorAt(i, colorTmp);
@@ -2177,7 +2837,7 @@
       flagstoneMeshes.push(fMesh);
     }
 
-    // 7. Midground Cue #1: 56 Hanging Wet Stalactite Clusters + 26 Ground Stalagmite Clusters
+    // 7. Midground Cue #1: 56 Hanging Wet Stalactite Clusters + 26 Ground Stalagmite Clusters (with Terrain-Conformed AO)
     const stalactiteGeos = [
       createDripstoneClusterGeometry(true, 0),
       createDripstoneClusterGeometry(true, 1),
@@ -2188,17 +2848,15 @@
     for (let i = 0; i < STALACTITE_COUNT; i++) {
       let x, z, rootY, scaleLen;
       if (i < 12) {
-        // First 12 hang directly above the 12 midground puddles so water droplets drip straight into them!
         x = puddleCoords[i].x + (seededHash(i * 4.1) - 0.5) * 0.25;
         z = puddleCoords[i].z;
         const isS3 = z < -65.0;
         rootY = isS3 ? 5.6 : 4.65;
-        scaleLen = isS3 ? 1.45 : 1.22; // tips hang at y ~ 2.4..3.5m inside camera midground!
+        scaleLen = isS3 ? 1.45 : 1.22;
       } else {
         const frac = (i - 12) / (STALACTITE_COUNT - 13);
         z = 10.5 - frac * 116.0;
-        // Alternate left-center-right across [-4.4, +4.4] right inside camera vertical & horizontal FOV!
-        const lane = (i % 5) - 2; // -2, -1, 0, +1, +2
+        const lane = (i % 5) - 2;
         x = lane * 1.65 + (seededHash(i * 9.3) - 0.5) * 0.95;
         x = Math.max(-4.4, Math.min(4.4, x));
         const inS2 = z < -26.5 && z > -65.5;
@@ -2229,7 +2887,6 @@
       stalactiteMeshes.push(sMesh);
     }
 
-    // 26 Ground Stalagmite Clusters along non-blocking corridor flanks (|x| = 2.6..4.5m)
     const STALAGMITE_COUNT = 26;
     const stalagmiteGeo = createDripstoneClusterGeometry(false, 1);
     const stalagmiteInstances = new THREE.InstancedMesh(stalagmiteGeo, materials.wetDripstone, STALAGMITE_COUNT);
@@ -2239,28 +2896,26 @@
       const inS1 = i < 14;
       let z = inS1 ? (7.2 - (i / 13) * 31.0) : (-67.0 - ((i - 14) / 11) * 31.0);
       let side = i % 2 === 0 ? -1 : 1;
-      // Avoid Stage 1 right sneak tunnel & Stage 3 chasm
       if (z < -14.0 && z > -24.8) side = -1;
       if (z < -85.5 && z > -95.8) z = -97.5 - (i % 3) * 1.2;
       const x = side * (2.68 + seededHash(i * 5.9) * 1.55);
-      const y = getFloorHeight(x, z) - 0.04;
+      const baseH = getFloorHeight(x, z);
       const sc = 0.65 + seededHash(i * 8.3) * 0.65;
 
-      dummy.position.set(x, y, z);
+      dummy.position.set(x, baseH - 0.04, z);
       dummy.rotation.set(0, seededHash(i * 13.7) * Math.PI * 2, 0);
       dummy.scale.set(sc, sc * (0.75 + seededHash(i * 4.3) * 0.55), sc);
       dummy.updateMatrix();
       stalagmiteInstances.setMatrixAt(i, dummy.matrix);
 
-      const smAO = createContactAO(0.45 * sc, 0.45 * sc, materials.contactShadow, y + 0.055);
-      smAO.position.x = x;
-      smAO.position.z = z;
+      const smAO = createTerrainConformedAO(x, z, 0.48 * sc, 0.48 * sc, materials.contactShadow, 0.015);
+      smAO.position.set(x, baseH, z);
       worldGroup.add(smAO);
     }
     stalagmiteInstances.instanceMatrix.needsUpdate = true;
     worldGroup.add(stalagmiteInstances);
 
-    // 8. Midground Cue #2: 12 Light-Reflecting Mirror Puddles + Wet Shore Rims + Dripping Water & Ripples
+    // 8. Midground Cue #2: 12 Light-Reflecting Mirror Puddles
     const puddles = [];
     const reflectQuadGeo = new THREE.PlaneGeometry(1.0, 1.0);
     reflectQuadGeo.rotateX(-Math.PI / 2);
@@ -2271,14 +2926,10 @@
       const pc = puddleCoords[i];
       const baseY = getFloorHeight(pc.x, pc.z);
 
-      // 0.28m darkened damp shore rim around the puddle
-      const wetRim = new THREE.Mesh(reflectQuadGeo, materials.puddleWetRim);
-      wetRim.position.set(pc.x, baseY + 0.011, pc.z);
-      wetRim.scale.set((pc.rx + 0.34) * 2.0, 1, (pc.rz + 0.34) * 2.0);
-      wetRim.renderOrder = 1;
+      const wetRim = createTerrainConformedAO(pc.x, pc.z, pc.rx + 0.34, pc.rz + 0.34, materials.puddleWetRim, 0.010);
+      wetRim.position.set(pc.x, baseY, pc.z);
       worldGroup.add(wetRim);
 
-      // Organic multi-lobed mirror water film conformed to terrain
       const pGeo = createOrganicPuddleGeometry(pc.x, pc.z, pc.rx, pc.rz, i * 2.7 + 1.3);
       const waterFilm = new THREE.Mesh(pGeo, materials.puddleWater);
       waterFilm.position.set(pc.x, 0, pc.z);
@@ -2286,7 +2937,6 @@
       waterFilm.renderOrder = 2;
       worldGroup.add(waterFilm);
 
-      // 4 Real-Time Light-Reflection Glow Patches masked onto puddle surface (lantern, firefly, stone-lantern, flora)
       const reflectPatches = [];
       for (let r = 0; r < 4; r++) {
         const pMat = materials.puddleReflectGlow.clone();
@@ -2299,7 +2949,6 @@
         reflectPatches.push({ mesh: patch, mat: pMat });
       }
 
-      // Falling water droplet from overhead stalactite + expanding concentric ripple ring
       const dropMesh = new THREE.Mesh(dropletGeo, materials.wetDripstone);
       const dropStartY = pc.z < -65.0 ? 3.8 : 2.95;
       dropMesh.position.set(pc.x, dropStartY, pc.z);
@@ -2330,7 +2979,7 @@
       });
     }
 
-    // 9. Midground Cue #3: 8 Mossy Ishidoro Stone-Lantern Waymarkers Guiding into the Dark Cavern
+    // 9. Midground Cue #3: 8 Mossy Ishidoro Stone-Lantern Waymarkers (Unified Yellow-Green Firefly Embers, Zero Whiteout, Zero floorGlow Cut!)
     const waymarkerSpecs = [
       { x: -2.45, z: 1.5,   jade: false, stage: 1 },
       { x: 2.55,  z: -11.5, jade: true,  stage: 1 },
@@ -2342,49 +2991,59 @@
       { x: 2.75,  z: -80.0, jade: true,  stage: 3 }
     ];
     const stoneLanterns = [];
-    const emberGeo = createFacetedCrystalGeometry(0.085, 0.22, 0.02);
+    const fireflySeedSphereGeo = new THREE.SphereGeometry(0.028, 12, 10);
 
     for (let i = 0; i < waymarkerSpecs.length; i++) {
       const ws = waymarkerSpecs[i];
-      let wy = getFloorHeight(ws.x, ws.z) + 0.024;
-      if (ws.stage === 2) {
-        // Place Stage 2 stone lanterns atop sculpted mossy lake rock outcrops!
+      const isStage2 = ws.stage === 2;
+      let wy = getFloorHeight(ws.x, ws.z) + 0.012;
+      if (isStage2) {
         wy = -0.04;
-        const outcrop = new THREE.Mesh(
+        const outcropGeo = bakeHeightVertexAO(
           createLatheFromBottomToTop([[0.005, -0.65], [0.95, -0.55], [0.82, -0.02], [0.64, 0.04], [0.005, 0.05]], 18),
-          materials.caveRock
+          -0.65,
+          0.05,
+          0.38,
+          0.96
         );
+        const outcrop = new THREE.Mesh(outcropGeo, materials.caveRock);
         outcrop.position.set(ws.x, -0.04, ws.z);
         outcrop.receiveShadow = outcrop.castShadow = true;
         worldGroup.add(outcrop);
       }
 
-      const built = buildStoneLanternStructure(materials, false, i + 3);
+      const rotY = i * 0.72;
+      const built = buildStoneLanternStructure(materials, false, i + 3, ws.x, ws.z, rotY, isStage2);
       built.group.position.set(ws.x, wy, ws.z);
-      built.group.rotation.y = i * 0.72;
+      built.group.rotation.y = rotY;
 
+      // 3 small resting firefly-ember orbs nestled inside the firebox (replaces harsh white-clipping single crystal!)
       const emberMat = ws.jade ? materials.stoneLanternJadeEmber.clone() : materials.stoneLanternEmber.clone();
-      const ember = new THREE.Mesh(emberGeo, emberMat);
-      ember.position.y = built.cradleY + 0.02;
-      built.group.add(ember);
+      const emberGroup = new THREE.Group();
+      const seedOffsets = [
+        [-0.042, built.cradleY + 0.065, 0.028, 1.0],
+        [0.044,  built.cradleY + 0.125, -0.024, 0.88],
+        [-0.008, built.cradleY + 0.175, -0.036, 0.76]
+      ];
+      for (let e = 0; e < 3; e++) {
+        const so = seedOffsets[e];
+        const orb = new THREE.Mesh(fireflySeedSphereGeo, emberMat);
+        orb.position.set(so[0], so[1], so[2]);
+        orb.scale.setScalar(so[3]);
+        emberGroup.add(orb);
+      }
+      built.group.add(emberGroup);
 
-      // Soft warm/jade firebox halo & subtle floor light pool around the stone lantern
+      // Tone-mapped soft yellow-green firebox halo (0.62m x 0.62m, opacity 0.28, hue 120..132, zero pure-white clipping!)
+      const hue = ws.jade ? 132 : 120;
       const lanternHaloMat = materials.fireflyHalo.clone();
-      const hue = ws.jade ? 162 : 76;
-      lanternHaloMat.color.setHex(CaveTextures.oklchToHex(0.82, 0.16, hue));
-      lanternHaloMat.opacity = 0.55;
-      const fbHalo = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.46), lanternHaloMat);
+      lanternHaloMat.toneMapped = true;
+      lanternHaloMat.color.setHex(CaveTextures.oklchToHex(0.76, 0.19, hue));
+      lanternHaloMat.opacity = 0.28;
+      const fbHalo = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), lanternHaloMat);
       fbHalo.position.y = built.fireboxCenterY;
       fbHalo.renderOrder = 4;
       built.group.add(fbHalo);
-
-      const floorGlowMat = materials.puddleReflectGlow.clone();
-      floorGlowMat.color.setHex(CaveTextures.oklchToHex(0.74, 0.15, hue));
-      floorGlowMat.opacity = 0.20;
-      const floorGlow = new THREE.Mesh(reflectQuadGeo, floorGlowMat);
-      floorGlow.position.set(0, 0.022, 0);
-      floorGlow.scale.set(2.4, 1, 2.4);
-      built.group.add(floorGlow);
 
       worldGroup.add(built.group);
       stoneLanterns.push({
@@ -2395,21 +3054,38 @@
         hue,
         jade: ws.jade,
         group: built.group,
-        ember,
+        ember: emberGroup,
         emberMat,
         fbHalo,
         lanternHaloMat
       });
     }
 
-    // 2 Reusable Short-Range PointLights dynamically attached by main.js to the 2 nearest stone-lantern waymarkers!
-    const waymarkerLights = [
-      new THREE.PointLight(CaveTextures.oklchToHex(0.80, 0.15, 76), 0.45, 3.2, 2.0),
-      new THREE.PointLight(CaveTextures.oklchToHex(0.76, 0.16, 162), 0.45, 3.2, 2.0)
+    // 7-Light Midground Spatial Guide Pool:
+    // - 3 Firefly Cluster Lights tracking forward swarm centroids (near-mid, mid, far-mid)
+    // - 4 Forward Waymarker Lights illuminating upcoming cracks, stone lanterns, gates & night-mushrooms
+    const fireflyClusterLights = [
+      new THREE.PointLight(CaveTextures.oklchToHex(0.80, 0.19, 128), 1.15, 11.5, 2.0),
+      new THREE.PointLight(CaveTextures.oklchToHex(0.80, 0.19, 128), 1.10, 11.5, 2.0),
+      new THREE.PointLight(CaveTextures.oklchToHex(0.80, 0.19, 128), 0.85, 11.5, 2.0)
     ];
-    waymarkerLights.forEach((pl) => scene.add(pl));
+    fireflyClusterLights.forEach((pl) => {
+      pl.castShadow = false;
+      scene.add(pl);
+    });
 
-    // 10. Reflective Subterranean Lake Water Surface, Weathered Timber Docks & Rope-Lashed Log Raft
+    const waymarkerLights = [
+      new THREE.PointLight(CaveTextures.oklchToHex(0.78, 0.18, 124), 1.10, 8.8, 2.0),
+      new THREE.PointLight(CaveTextures.oklchToHex(0.78, 0.18, 124), 1.10, 8.8, 2.0),
+      new THREE.PointLight(CaveTextures.oklchToHex(0.78, 0.18, 124), 1.00, 8.5, 2.0),
+      new THREE.PointLight(CaveTextures.oklchToHex(0.78, 0.18, 124), 0.95, 8.5, 2.0)
+    ];
+    waymarkerLights.forEach((pl) => {
+      pl.castShadow = false;
+      scene.add(pl);
+    });
+
+    // 10. Reflective Subterranean Lake Water, Organic Mooring Docks & Organic Crooked-Log Raft
     const waterGeo = new THREE.PlaneGeometry(18.5, 40.0, 36, 64);
     waterGeo.rotateX(-Math.PI / 2);
     const waterMesh = new THREE.Mesh(waterGeo, materials.lakeWater);
@@ -2417,10 +3093,11 @@
     waterMesh.receiveShadow = true;
     worldGroup.add(waterMesh);
 
-    function buildDetailedTimberDock(zPos) {
+    const logMaterials = [materials.raftWood, materials.woodEndGrain, materials.woodEndGrain];
+
+    function buildDetailedTimberDock(zPos, dockSalt) {
       const dockGrp = new THREE.Group();
       dockGrp.position.set(0, -0.02, zPos);
-      // 6 weathered cross planks of slightly varied lengths
       for (let p = 0; p < 6; p++) {
         const w = 3.05 + (seededHash(p * 7.1 + zPos) - 0.5) * 0.36;
         const plank = new THREE.Mesh(
@@ -2432,53 +3109,45 @@
         plank.castShadow = plank.receiveShadow = true;
         dockGrp.add(plank);
       }
-      // 4 vertical mooring posts with concentric wood end-grain caps & hemp-rope wraps
+
       const postPos = [[-1.45, -0.95], [1.45, -0.95], [-1.45, 0.95], [1.45, 0.95]];
-      const postCylGeo = new THREE.CylinderGeometry(0.13, 0.15, 0.95, 20);
-      const endCapGeo = new THREE.CircleGeometry(0.128, 20);
-      endCapGeo.rotateX(-Math.PI / 2);
-      const ropeCoilGeo = new THREE.TorusGeometry(0.145, 0.026, 12, 22);
+      const ropeCoilGeo = new THREE.TorusGeometry(0.148, 0.026, 12, 22);
       ropeCoilGeo.rotateX(Math.PI / 2);
 
-      postPos.forEach((pp) => {
-        const post = new THREE.Mesh(postCylGeo, materials.raftWood);
+      postPos.forEach((pp, idx) => {
+        const postGeo = createOrganicLogGeometry(0.14, 0.96, dockSalt + idx * 5.7);
+        const post = new THREE.Mesh(postGeo, logMaterials);
         post.position.set(pp[0], -0.08, pp[1]);
-        post.castShadow = true;
-        const cap = new THREE.Mesh(endCapGeo, materials.woodEndGrain);
-        cap.position.set(pp[0], 0.398, pp[1]);
+        post.rotation.set((seededHash(idx * 3.1 + dockSalt) - 0.5) * 0.05, idx * 1.4, (seededHash(idx * 7.9 + dockSalt) - 0.5) * 0.05);
+        post.castShadow = post.receiveShadow = true;
+
         const rope1 = new THREE.Mesh(ropeCoilGeo, materials.ropeHemp);
         rope1.position.set(pp[0], 0.14, pp[1]);
         const rope2 = new THREE.Mesh(ropeCoilGeo, materials.ropeHemp);
         rope2.position.set(pp[0], 0.19, pp[1]);
-        dockGrp.add(post, cap, rope1, rope2);
+        dockGrp.add(post, rope1, rope2);
       });
       worldGroup.add(dockGrp);
       return dockGrp;
     }
 
-    buildDetailedTimberDock(-26.8);
-    buildDetailedTimberDock(-65.8);
+    buildDetailedTimberDock(-26.8, 10);
+    buildDetailedTimberDock(-65.8, 40);
 
-    // Wooden Log Raft with Round Tapered Cedar Logs, Concentric End-Grain Caps & Hemp-Rope Lashings
+    // Wooden Log Raft with 5 Individually Sculpted Crooked & Knotted Cedar Logs
     const raftGroup = new THREE.Group();
     raftGroup.position.set(0, -0.14, -28.6);
     worldGroup.add(raftGroup);
 
-    const endDiscGeo = new THREE.CircleGeometry(0.19, 22);
     for (let l = -2; l <= 2; l++) {
       const logLen = 3.35 + ((Math.abs(l) % 2 === 0) ? 0.16 : -0.10);
-      const logCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.205, logLen, 24), materials.raftWood);
-      logCyl.rotation.x = Math.PI * 0.5;
-      logCyl.position.set(l * 0.43, 0.06, (l % 2) * 0.05);
-      logCyl.castShadow = logCyl.receiveShadow = true;
-      raftGroup.add(logCyl);
-
-      [-1, 1].forEach((endDir) => {
-        const cap = new THREE.Mesh(endDiscGeo, materials.woodEndGrain);
-        cap.position.set(l * 0.43, 0.06, (l % 2) * 0.05 + endDir * (logLen * 0.5 + 0.002));
-        if (endDir < 0) cap.rotation.y = Math.PI;
-        raftGroup.add(cap);
-      });
+      const logGeo = createOrganicLogGeometry(0.20, logLen, 70 + l * 9.3);
+      const logMesh = new THREE.Mesh(logGeo, logMaterials);
+      logMesh.rotation.x = Math.PI * 0.5;
+      logMesh.rotation.z = (l % 2) * 0.014;
+      logMesh.position.set(l * 0.43, 0.06, (l % 2) * 0.05);
+      logMesh.castShadow = logMesh.receiveShadow = true;
+      raftGroup.add(logMesh);
     }
 
     const crossBeamGeo = new CaveTextures.RoundedBoxGeometry(2.38, 0.11, 0.36, 2, 0.035);
@@ -2504,7 +3173,6 @@
     const raftAO = createContactAO(1.48, 1.98, materials.contactShadow, -0.06);
     raftGroup.add(raftAO);
 
-    // Movable Wooden Oar with Rope Grip & Curved Paddle Blade
     const oarPivot = new THREE.Group();
     oarPivot.position.set(0.98, 0.36, 0.2);
     raftGroup.add(oarPivot);
@@ -2512,7 +3180,7 @@
     oarLock.rotation.x = Math.PI * 0.5;
     oarPivot.add(oarLock);
 
-    const oarShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 1.75, 24), materials.raftWood);
+    const oarShaft = new THREE.Mesh(createOrganicLogGeometry(0.039, 1.75, 111.5), logMaterials);
     oarShaft.rotation.z = -0.78;
     oarShaft.position.set(0.45, -0.18, 0);
     oarPivot.add(oarShaft);
@@ -2530,7 +3198,7 @@
       new THREE.Vector3(0.0, 0.30, 1.25)
     ];
 
-    // 11. 18 Glowing Moss Cushions & 18 Two-Part Bioluminescent Night-Mushrooms (Dark Spotted Cap Top + Glowing Gills!)
+    // 11. 18 Glowing Moss Cushions & 18 Asymmetric Clustered Night-Mushrooms (3 Cluster Variants + Terrain-Conformed AO)
     const MOSS_COUNT = 18;
     const MUSHROOM_COUNT = 18;
     const mossGeo = createSculptedRockPrototype(2);
@@ -2557,49 +3225,55 @@
     mossInstances.instanceMatrix.needsUpdate = true;
     worldGroup.add(mossInstances);
 
-    // Night-Mushroom Stem + Glowing Radial Gills Underside vs Dark Spotted Pellicle Cap Top!
-    const nightStemGillsGeo = createLatheFromBottomToTop([
-      [0.005, 0.0],
-      [0.075, 0.01],
-      [0.052, 0.26],
-      [0.32, 0.31],
-      [0.34, 0.33],
-      [0.005, 0.35]
-    ], 28);
-    const nightCapTopGeo = createLatheFromBottomToTop([
-      [0.33, 0.32],
-      [0.37, 0.37],
-      [0.24, 0.49],
-      [0.005, 0.54]
-    ], 28);
-    const mushroomInstances = new THREE.InstancedMesh(nightStemGillsGeo, materials.nightMushroomBiolum, MUSHROOM_COUNT);
-    const mushroomCapInstances = new THREE.InstancedMesh(nightCapTopGeo, materials.nightMushroomCapTop, MUSHROOM_COUNT);
-    mushroomInstances.castShadow = true;
-    mushroomCapInstances.castShadow = true;
-
+    const mushClusterGeos = createClusteredNightMushroomGeometries();
     const mushCoords = [
       [-3.8, 3.5], [4.1, -1.5], [3.6, -12.5], [3.8, -16.2], [3.9, -21.0], [-4.4, -24.8],
       [-4.2, -33.5], [4.3, -38.0], [4.2, -50.5], [4.0, -56.0], [4.1, -61.0], [-3.8, -66.8],
       [-4.4, -73.0], [4.4, -77.5], [-4.2, -83.5], [-3.9, -89.5], [-3.6, -96.5], [3.7, -97.0]
     ];
+    const mushBuckets = [[], [], []];
     for (let i = 0; i < MUSHROOM_COUNT; i++) {
-      const mx = mushCoords[i][0];
-      const mz = mushCoords[i][1];
-      const inLake = mz < -27.5 && mz > -65.0;
-      const my = inLake ? -0.14 : getFloorHeight(mx, mz);
-      dummy.position.set(mx, my, mz);
-      dummy.rotation.set(0.08 * Math.sin(i), i * 1.1, 0.08 * Math.cos(i));
-      const s = 0.88 + (i % 3) * 0.25;
-      dummy.scale.set(s, s, s);
-      dummy.updateMatrix();
-      mushroomInstances.setMatrixAt(i, dummy.matrix);
-      mushroomCapInstances.setMatrixAt(i, dummy.matrix);
+      mushBuckets[i % 3].push({ idx: i, x: mushCoords[i][0], z: mushCoords[i][1] });
     }
-    mushroomInstances.instanceMatrix.needsUpdate = true;
-    mushroomCapInstances.instanceMatrix.needsUpdate = true;
-    worldGroup.add(mushroomInstances, mushroomCapInstances);
 
-    // 12. Eighteen Re-Sculpted Split-Rock Cracks (3 Interlocking Fractured Slabs + Pitch-Black Crevice + Lightning Fissure!)
+    const mushroomInstances = [];
+    const mushroomCapInstances = [];
+    for (let v = 0; v < 3; v++) {
+      const list = mushBuckets[v];
+      const stemMesh = new THREE.InstancedMesh(mushClusterGeos.stemGillGeos[v], materials.nightMushroomBiolum, list.length);
+      const capMesh = new THREE.InstancedMesh(mushClusterGeos.capTopGeos[v], materials.nightMushroomCapTop, list.length);
+      stemMesh.castShadow = true;
+      capMesh.castShadow = true;
+
+      for (let k = 0; k < list.length; k++) {
+        const item = list[k];
+        const mx = item.x;
+        const mz = item.z;
+        const inLake = mz < -27.5 && mz > -65.0;
+        const my = inLake ? -0.14 : getFloorHeight(mx, mz);
+        const s = 0.88 + (item.idx % 3) * 0.22;
+
+        dummy.position.set(mx, my, mz);
+        dummy.rotation.set(0.05 * Math.sin(item.idx), item.idx * 1.25, 0.05 * Math.cos(item.idx));
+        dummy.scale.set(s, s, s);
+        dummy.updateMatrix();
+        stemMesh.setMatrixAt(k, dummy.matrix);
+        capMesh.setMatrixAt(k, dummy.matrix);
+
+        if (!inLake) {
+          const mAO = createTerrainConformedAO(mx, mz, 0.56 * s, 0.56 * s, materials.contactShadow, 0.013);
+          mAO.position.set(mx, my, mz);
+          worldGroup.add(mAO);
+        }
+      }
+      stemMesh.instanceMatrix.needsUpdate = true;
+      capMesh.instanceMatrix.needsUpdate = true;
+      worldGroup.add(stemMesh, capMesh);
+      mushroomInstances.push(stemMesh);
+      mushroomCapInstances.push(capMesh);
+    }
+
+    // 12. Eighteen Re-Sculpted Split-Rock Cracks (with Terrain-Conformed Base AO)
     const crackSpecs = [
       { x: -3.9, y: 1.25, z: 4.2, stage: 1 },
       { x: 4.1, y: 1.35, z: 0.2, stage: 1 },
@@ -2622,10 +3296,10 @@
     ];
 
     const cracks = [];
-    const splitSlabGeoA = createSculptedRockPrototype(0);
-    const splitSlabGeoB = createSculptedRockPrototype(2);
+    const splitSlabGeoA = rockProtoWall;
+    const splitSlabGeoB = rockProtoTalus;
     const fissureGeo = createJaggedFissureGeometry();
-    const hitSphereGeo = new THREE.SphereGeometry(1.82, 12, 10); // >= 1.75m forgiving child hitbox
+    const hitSphereGeo = new THREE.SphereGeometry(1.82, 12, 10);
     const invisibleMat = new THREE.MeshBasicMaterial({ visible: false });
 
     for (let i = 0; i < crackSpecs.length; i++) {
@@ -2634,7 +3308,6 @@
       g.position.set(sp.x, sp.y, sp.z);
       g.rotation.y = sp.x < 0 ? Math.PI * 0.36 : -Math.PI * 0.36;
 
-      // Deep dark inner void (L = 0.035) recessed behind interlocking split-rock slabs
       const voidBack = new THREE.Mesh(splitSlabGeoB, materials.creviceVoid);
       voidBack.scale.set(0.56, 0.86, 0.32);
       voidBack.position.set(0, 0, -0.04);
@@ -2664,7 +3337,6 @@
       baseSkirt.castShadow = baseSkirt.receiveShadow = true;
       g.add(slabL, slabR, browSlab, baseSkirt);
 
-      // Stage 2 Lake Pillars: Stepped stratified sea-stack rock column + dark wet waterline + water-ripple ring!
       if (sp.stage === 2) {
         const stack1 = new THREE.Mesh(splitSlabGeoA, materials.caveRock);
         stack1.position.set(0.04, -1.25, -0.02);
@@ -2678,7 +3350,6 @@
         stack2.rotation.y = -i * 0.7;
         g.add(stack1, stack2);
 
-        // Darkened wet-rim collar at lake waterline (world y = -0.22 .. +0.12 -> local y = -sp.y - 0.08)
         const wetCollar = new THREE.Mesh(splitSlabGeoB, materials.creviceVoid);
         wetCollar.position.set(0, -sp.y - 0.10, 0);
         wetCollar.scale.set(0.92, 0.22, 0.90);
@@ -2688,6 +3359,11 @@
         waterRing.position.set(0, -sp.y - 0.205, 0);
         waterRing.scale.set(2.25, 1, 2.25);
         g.add(waterRing);
+      } else {
+        const crackFloorY = getFloorHeight(sp.x, sp.z);
+        const crackBaseAO = createTerrainConformedAO(sp.x, sp.z, 1.05, 1.05, materials.contactShadow, 0.015);
+        crackBaseAO.position.set(sp.x, crackFloorY, sp.z);
+        worldGroup.add(crackBaseAO);
       }
 
       const glowMat = materials.crackGlow.clone();
@@ -2696,9 +3372,9 @@
       slit.rotation.z = 0.14 * (i % 2 === 0 ? 1 : -1);
       g.add(slit);
 
-      // Soft yellow-green bioluminescent halo leaking out of the rock split
       const leakHaloMat = materials.fireflyHalo.clone();
-      leakHaloMat.opacity = 0.65;
+      leakHaloMat.toneMapped = true;
+      leakHaloMat.opacity = 0.48;
       const leakHalo = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 1.35), leakHaloMat);
       leakHalo.position.set(0, 0.0, 0.24);
       leakHalo.renderOrder = 4;
@@ -2724,7 +3400,7 @@
       });
     }
 
-    // 13. Twelve Collectible 4-Color Gems (Outer Translucent Crystal Shell + Inner Luminous Refractive Core!)
+    // 13. Twelve Collectible 4-Color Gems (with Terrain-Conformed Pedestal AO)
     const gemSpecs = [
       { x: -1.8, z: -2.2,  colorIdx: 0, darkLane: false, stage: 1 },
       { x: 2.2,  z: -8.2,  colorIdx: 1, darkLane: false, stage: 1 },
@@ -2748,13 +3424,13 @@
     for (let i = 0; i < gemSpecs.length; i++) {
       const sp = gemSpecs[i];
       const gType = GEM_TYPES[sp.colorIdx];
-      const baseFloor = sp.stage === 2 ? -0.18 : getFloorHeight(sp.x, sp.z);
+      const isStage2 = sp.stage === 2;
+      const baseFloor = isStage2 ? -0.18 : getFloorHeight(sp.x, sp.z);
       const gy = baseFloor + 0.32;
 
       const grp = new THREE.Group();
       grp.position.set(sp.x, gy, sp.z);
 
-      // Chiseled natural rock socket pedestal + contact AO
       const ped = new THREE.Mesh(splitSlabGeoB, materials.caveRock);
       ped.position.y = -0.26;
       ped.scale.set(0.46, 0.22, 0.44);
@@ -2762,7 +3438,8 @@
       ped.receiveShadow = ped.castShadow = true;
       grp.add(ped);
 
-      const pedAO = createContactAO(0.54, 0.54, materials.contactShadow, -0.30);
+      const pedAO = createTerrainConformedAO(sp.x, sp.z, 0.58, 0.58, materials.contactShadow, 0.014, 0, isStage2);
+      pedAO.position.y = -0.32;
       grp.add(pedAO);
 
       const crystalHolder = new THREE.Group();
@@ -2771,9 +3448,9 @@
       outerShell.castShadow = true;
 
       const coreMat = materials.crystalInnerCore.clone();
-      coreMat.color.setHex(CaveTextures.oklchToHex(0.88, 0.16, gType.hue));
-      coreMat.emissive.setHex(CaveTextures.oklchToHex(0.82, 0.18, gType.hue));
-      coreMat.emissiveIntensity = 0.25;
+      coreMat.color.setHex(CaveTextures.oklchToHex(0.86, 0.16, gType.hue));
+      coreMat.emissive.setHex(CaveTextures.oklchToHex(0.80, 0.18, gType.hue));
+      coreMat.emissiveIntensity = 0.24;
       const innerCore = new THREE.Mesh(gemInnerGeo, coreMat);
       innerCore.position.y = 0.09;
       crystalHolder.add(innerCore, outerShell);
@@ -2802,7 +3479,7 @@
       });
     }
 
-    // 14. Six Big Shadows & Comical 3D Creatures (Strictly grounded to `getFloorHeight` / lake rock islands)
+    // 14. Six Big Shadows & Comical 3D Creatures
     const creatureSpecs = [
       { id: 0, stage: 1, trait: 'LIGHT_LOVER', x: -1.6, z: -7.2,  shadowOffset: [-1.1, 0, -2.1] },
       { id: 1, stage: 1, trait: 'LIGHT_SHY',   x: 2.3,  z: -15.2, shadowOffset: [1.3, 0, -2.0] },
@@ -2822,13 +3499,16 @@
       built.root.position.set(sp.x, groundY, sp.z);
 
       if (sp.stage === 2) {
-        // Multi-tiered mossy rock island in the subterranean lake with waterline ring
         const islandGrp = new THREE.Group();
         islandGrp.position.set(sp.x, groundY, sp.z);
-        const mainPad = new THREE.Mesh(
+        const mainPadGeo = bakeHeightVertexAO(
           createLatheFromBottomToTop([[0.005, -0.58], [1.25, -0.46], [1.14, -0.06], [1.02, 0.0], [0.005, 0.01]], 20),
-          materials.caveRock
+          -0.58,
+          0.01,
+          0.38,
+          0.96
         );
+        const mainPad = new THREE.Mesh(mainPadGeo, materials.caveRock);
         mainPad.receiveShadow = mainPad.castShadow = true;
         const sideBoulder = new THREE.Mesh(splitSlabGeoB, materials.caveRock);
         sideBoulder.position.set(0.75, -0.14, -0.45);
@@ -2874,7 +3554,7 @@
       });
     }
 
-    // 15. Six Carved Ishidoro Gate Crystal Shrines + 13-Crystal Grand Altar + 18 Far-Background Cathedral Spires!
+    // 15. Six Carved Ishidoro Gate Crystal Shrines (Harmonized SOLAR=94, MOON=148) + 13-Crystal Grand Altar + 18 Cathedral Spires
     const gateSpecs = [
       { id: 0, stage: 1, kind: 'SOLAR', x: -1.7, z: -18.2 },
       { id: 1, stage: 1, kind: 'MOON',  x: 2.3,  z: -18.2 },
@@ -2890,18 +3570,23 @@
 
     for (let i = 0; i < gateSpecs.length; i++) {
       const sp = gateSpecs[i];
-      const gy = sp.stage === 2 ? -0.06 : (getFloorHeight(sp.x, sp.z) + 0.026);
+      const isStage2 = sp.stage === 2;
+      const gy = isStage2 ? -0.06 : (getFloorHeight(sp.x, sp.z) + 0.014);
 
-      if (sp.stage === 2) {
-        const lakePlinth = new THREE.Mesh(
+      if (isStage2) {
+        const lakePlinthGeo = bakeHeightVertexAO(
           createLatheFromBottomToTop([[0.005, -0.65], [1.05, -0.50], [0.85, 0.0], [0.005, 0.02]], 16),
-          materials.caveRock
+          -0.65,
+          0.02,
+          0.38,
+          0.96
         );
+        const lakePlinth = new THREE.Mesh(lakePlinthGeo, materials.caveRock);
         lakePlinth.position.set(sp.x, gy, sp.z);
         worldGroup.add(lakePlinth);
       }
 
-      const lanternShrine = buildStoneLanternStructure(materials, true, i + 20);
+      const lanternShrine = buildStoneLanternStructure(materials, true, i + 20, sp.x, sp.z, 0, isStage2);
       lanternShrine.group.position.set(sp.x, gy, sp.z);
 
       const crystalGrp = new THREE.Group();
@@ -2912,10 +3597,10 @@
       outerMesh.castShadow = true;
 
       const coreMat = materials.crystalInnerCore.clone();
-      const coreHue = sp.kind === 'SOLAR' ? 78 : 196;
-      coreMat.color.setHex(CaveTextures.oklchToHex(0.86, 0.14, coreHue));
-      coreMat.emissive.setHex(CaveTextures.oklchToHex(0.76, 0.16, coreHue));
-      coreMat.emissiveIntensity = 0.45;
+      const coreHue = sp.kind === 'SOLAR' ? 94 : 148;
+      coreMat.color.setHex(CaveTextures.oklchToHex(0.84, 0.16, coreHue));
+      coreMat.emissive.setHex(CaveTextures.oklchToHex(0.76, 0.17, coreHue));
+      coreMat.emissiveIntensity = 0.36;
       const innerMesh = new THREE.Mesh(gateCrystalInnerGeo, coreMat);
       innerMesh.position.y = 0.12;
 
@@ -2935,26 +3620,31 @@
       });
     }
 
-    // Grand Crystal Altar Cluster at Z = -99.5 (1 Central Main Crystal + 12 Surrounding Sub-Crystals, all translucent + inner refractive core!)
+    // Grand Crystal Altar Cluster at Z = -99.5
     const grandAltarGroup = new THREE.Group();
     const altarFloorY = getFloorHeight(0, -99.5);
     grandAltarGroup.position.set(0, altarFloorY, -99.5);
     worldGroup.add(grandAltarGroup);
 
-    const altarDaisGeo = createLatheFromBottomToTop([
-      [0.005, -0.25],
-      [4.7, -0.22],
-      [4.45, 0.16],
-      [3.35, 0.22],
-      [3.15, 0.48],
-      [1.92, 0.54],
-      [0.005, 0.58]
-    ], 36);
+    const altarDaisGeo = bakeHeightVertexAO(
+      createLatheFromBottomToTop([
+        [0.005, -0.25],
+        [4.7, -0.22],
+        [4.45, 0.16],
+        [3.35, 0.22],
+        [3.15, 0.48],
+        [1.92, 0.54],
+        [0.005, 0.58]
+      ], 36),
+      -0.25,
+      0.58,
+      0.46,
+      0.98
+    );
     const altarDais = new THREE.Mesh(altarDaisGeo, materials.bridgeStone);
     altarDais.receiveShadow = altarDais.castShadow = true;
     grandAltarGroup.add(altarDais);
 
-    // Carved stone ring steps & mossy talus accents around dais
     for (let k = 0; k < 8; k++) {
       const ka = (k / 8) * Math.PI * 2;
       const accentRock = new THREE.Mesh(splitSlabGeoB, materials.caveRock);
@@ -3003,17 +3693,17 @@
       subCrystals.push({ mesh: sGrp, mat: sMat, coreMat: sCoreMat, angle: ang });
     }
 
-    const grandCrystalLight = new THREE.PointLight(CaveTextures.oklchToHex(0.76, 0.14, 205), 0.72, 23.0, 2.0);
+    const grandCrystalLight = new THREE.PointLight(CaveTextures.oklchToHex(0.76, 0.15, 146), 0.85, 24.0, 2.0);
     grandCrystalLight.position.set(0, 2.8, 0);
     grandAltarGroup.add(grandCrystalLight);
 
-    // Stage 3 Far-Background Cathedral Silhouette (Z = -103.5 .. -112.0: 18 Giant Crystal Spires + Rock Balconies!)
+    // Stage 3 Far-Background Cathedral Silhouette (18 Giant Crystal Spires + Rock Balconies)
     const spireGeo = createFacetedCrystalGeometry(0.75, 6.2, 0.16);
     const DISTANT_SPIRE_COUNT = 18;
     const distantSpireInstances = new THREE.InstancedMesh(spireGeo, materials.distantCrystalSpire, DISTANT_SPIRE_COUNT);
     for (let i = 0; i < DISTANT_SPIRE_COUNT; i++) {
       const frac = i / (DISTANT_SPIRE_COUNT - 1);
-      const ang = Math.PI * 0.14 + frac * Math.PI * 0.72; // sweeping cathedral apse behind altar
+      const ang = Math.PI * 0.14 + frac * Math.PI * 0.72;
       const rad = 6.2 + (i % 3) * 1.65;
       const sx = Math.cos(ang) * rad * 1.15;
       const sz = -99.5 - Math.sin(ang) * rad;
@@ -3029,7 +3719,6 @@
       dummy.updateMatrix();
       distantSpireInstances.setMatrixAt(i, dummy.matrix);
 
-      // Rock balcony pedestal beneath each distant spire cluster
       if (i % 2 === 0) {
         const balc = new THREE.Mesh(rockProtoButtress, materials.caveRock);
         balc.position.set(sx * 1.05, 0.4 + (i % 3) * 0.65, sz - 0.5);
@@ -3041,47 +3730,86 @@
     distantSpireInstances.instanceMatrix.needsUpdate = true;
     worldGroup.add(distantSpireInstances);
 
-    // 16. Six Movable Route Gimmicks (Carved Masonry Joints, Moss, Reliefs, Wood End-Grain & Hemp-Rope Lashings!)
-    function buildCarvedStoneBridgeSpan(width, length, thickness) {
+    // 16. Six Movable Route Gimmicks (Individually Varied Masonry Spans, Carved Megalith Doors & Organic 3-Log Boom!)
+    function buildCarvedStoneBridgeSpan(width, length, thickness, spanSeed = 1) {
       const spanGrp = new THREE.Group();
-      // 3 irregular dressed masonry blocks per span with recessed mortar seams + chiseled side kerbs
-      const subW = (width - 0.18) / 3;
+      const usableW = width - 0.18;
+      // Non-uniform block width ratios per span so adjacent spans never look cloned!
+      const r0 = 0.26 + seededHash(spanSeed * 3.1) * 0.12;
+      const r1 = 0.31 + seededHash(spanSeed * 7.7) * 0.12;
+      const r2 = Math.max(0.22, 1.0 - r0 - r1);
+      const ratios = [r0, r1, r2];
+
+      let cursorX = -usableW * 0.5;
       for (let b = 0; b < 3; b++) {
-        const blk = new THREE.Mesh(
-          new CaveTextures.RoundedBoxGeometry(subW - 0.04, thickness, length - 0.04, 2, 0.045),
-          materials.bridgeStone
+        const bw = usableW * ratios[b];
+        const blkGeo = bakeHeightVertexAO(
+          new CaveTextures.RoundedBoxGeometry(bw - 0.045, thickness, length - 0.045, 2, 0.045),
+          -thickness * 0.5,
+          thickness * 0.5,
+          0.52,
+          0.98
         );
-        blk.position.set(-subW + b * subW, (b % 2) * 0.012, 0);
+        const blk = new THREE.Mesh(blkGeo, materials.bridgeStone);
+        blk.position.set(
+          cursorX + bw * 0.5,
+          (seededHash(spanSeed * 11.3 + b) - 0.5) * 0.022,
+          (seededHash(spanSeed * 5.9 + b) - 0.5) * 0.02
+        );
+        blk.rotation.set(
+          (seededHash(spanSeed * 13.7 + b) - 0.5) * 0.018,
+          (seededHash(spanSeed * 17.1 + b) - 0.5) * 0.022,
+          (seededHash(spanSeed * 19.3 + b) - 0.5) * 0.018
+        );
         blk.castShadow = blk.receiveShadow = true;
         spanGrp.add(blk);
+        cursorX += bw;
       }
-      [-1, 1].forEach((side) => {
-        const kerb = new THREE.Mesh(
-          new CaveTextures.RoundedBoxGeometry(0.18, thickness + 0.12, length * 0.94, 2, 0.04),
-          materials.caveRock
+
+      [-1, 1].forEach((side, sIdx) => {
+        const chipScale = 0.84 + seededHash(spanSeed * 23.1 + sIdx) * 0.14;
+        const kerbH = thickness + 0.09 + seededHash(spanSeed * 29.7 + sIdx) * 0.06;
+        const kerbGeo = bakeHeightVertexAO(
+          new CaveTextures.RoundedBoxGeometry(0.18, kerbH, length * chipScale, 2, 0.042),
+          -kerbH * 0.5,
+          kerbH * 0.5,
+          0.48,
+          0.96
         );
-        kerb.position.set(side * (width * 0.5 - 0.06), 0.05, 0);
+        const kerb = new THREE.Mesh(kerbGeo, materials.caveRock);
+        kerb.position.set(
+          side * (width * 0.5 - 0.06),
+          0.045 + (seededHash(spanSeed * 31.3 + sIdx) - 0.5) * 0.015,
+          (seededHash(spanSeed * 37.9 + sIdx) - 0.5) * 0.06
+        );
+        kerb.rotation.z = side * (seededHash(spanSeed * 41.1 + sIdx) - 0.5) * 0.04;
         kerb.castShadow = true;
         spanGrp.add(kerb);
       });
+
+      const mossSide = seededHash(spanSeed * 43.7) > 0.5 ? 1 : -1;
       const mossAccent = new THREE.Mesh(mossGeo, materials.glowMoss);
-      mossAccent.position.set(width * 0.36, thickness * 0.52, length * 0.25);
-      mossAccent.scale.setScalar(0.55);
+      mossAccent.position.set(
+        mossSide * (width * (0.28 + seededHash(spanSeed * 47.3) * 0.14)),
+        thickness * 0.52,
+        (seededHash(spanSeed * 53.1) - 0.5) * length * 0.55
+      );
+      mossAccent.rotation.y = spanSeed * 1.7;
+      mossAccent.scale.setScalar(0.45 + seededHash(spanSeed * 59.3) * 0.28);
       spanGrp.add(mossAccent);
       return spanGrp;
     }
 
-    // Gimmick 1: Stage 1 Rising Stone Bridge (X = -0.8, Z = -18.8 .. -23.8)
+    // Gimmick 1: Stage 1 Rising Stone Bridge
     const g1StoneBridge = new THREE.Group();
     g1StoneBridge.position.set(-0.8, -1.85, -21.2);
     for (let s = 0; s < 4; s++) {
-      const span = buildCarvedStoneBridgeSpan(2.42, 1.24, 0.34);
+      const span = buildCarvedStoneBridgeSpan(2.42, 1.24, 0.34, 10 + s * 7);
       span.position.set(0, Math.sin((s / 3) * Math.PI) * 0.06, -1.9 + s * 1.28);
       g1StoneBridge.add(span);
     }
     worldGroup.add(g1StoneBridge);
 
-    // Helper: Carved Megalithic Rock Shutter Door (irregular fractured slabs + crescent relief + moss)
     function buildCarvedRockShutterDoor(w, h) {
       const doorGrp = new THREE.Group();
       const leftPanel = new THREE.Mesh(splitSlabGeoA, materials.caveRock);
@@ -3099,7 +3827,14 @@
       lintel.position.set(0, h * 0.44, 0.04);
       lintel.scale.set(w * 0.56, 0.24, 0.38);
 
-      const reliefRing = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.045, 14, 24, Math.PI * 1.35), materials.bridgeStone);
+      const reliefRingGeo = bakeHeightVertexAO(
+        new THREE.TorusGeometry(0.32, 0.045, 14, 24, Math.PI * 1.35),
+        -0.36,
+        0.36,
+        0.62,
+        0.96
+      );
+      const reliefRing = new THREE.Mesh(reliefRingGeo, materials.bridgeStone);
       reliefRing.position.set(0, 0.05, 0.26);
       reliefRing.rotation.z = 0.5;
 
@@ -3111,12 +3846,12 @@
       return doorGrp;
     }
 
-    // Gimmick 2: Stage 1 Shy Creature Carved Megalithic Shutter Door (X = 3.3, Z = -18.6)
+    // Gimmick 2: Stage 1 Shy Creature Carved Megalithic Shutter Door
     const g2ShyRockShutter = buildCarvedRockShutterDoor(2.7, 2.5);
     g2ShyRockShutter.position.set(3.3, 2.9, -18.6);
     worldGroup.add(g2ShyRockShutter);
 
-    // Gimmick 3: Stage 2 Twin Waterway Gate (Carved Stone-Crystal Sluice + Rope-Bound 3-Log Boom!)
+    // Gimmick 3: Stage 2 Twin Waterway Gate (Stone Sluice + Organic Crooked 3-Log Boom!)
     const g3WaterwayGroup = new THREE.Group();
     worldGroup.add(g3WaterwayGroup);
 
@@ -3129,10 +3864,14 @@
       sluiceBlock.castShadow = true;
       solarWaterBar.add(sluiceBlock);
     }
-    const crossLintel = new THREE.Mesh(
+    const crossLintelGeo = bakeHeightVertexAO(
       new CaveTextures.RoundedBoxGeometry(3.55, 0.32, 0.44, 2, 0.06),
-      materials.bridgeStone
+      -0.16,
+      0.16,
+      0.56,
+      0.96
     );
+    const crossLintel = new THREE.Mesh(crossLintelGeo, materials.bridgeStone);
     crossLintel.position.y = 0.52;
     solarWaterBar.add(crossLintel);
     g3WaterwayGroup.add(solarWaterBar);
@@ -3141,17 +3880,13 @@
     shyLogBoom.position.set(2.4, 2.8, -58.2);
     for (let lg = 0; lg < 3; lg++) {
       const bLen = 3.55 + (lg === 1 ? 0.18 : -0.06);
-      const boomLog = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.20, bLen, 22), materials.raftWood);
+      const boomLogGeo = createOrganicLogGeometry(0.19, bLen, 210 + lg * 13.7);
+      const boomLog = new THREE.Mesh(boomLogGeo, logMaterials);
       boomLog.rotation.z = Math.PI * 0.5 + (lg - 1) * 0.025;
+      boomLog.rotation.x = lg * 1.1;
       boomLog.position.y = -0.36 + lg * 0.36;
-      boomLog.castShadow = true;
+      boomLog.castShadow = boomLog.receiveShadow = true;
       shyLogBoom.add(boomLog);
-      [-1, 1].forEach((ed) => {
-        const cap = new THREE.Mesh(endDiscGeo, materials.woodEndGrain);
-        cap.rotation.y = ed * Math.PI * 0.5;
-        cap.position.set(ed * (bLen * 0.5 + 0.003), -0.36 + lg * 0.36, 0);
-        shyLogBoom.add(cap);
-      });
     }
     [-1.15, 0.0, 1.15].forEach((rx) => {
       const ropeBand = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.038, 12, 24), materials.ropeHemp);
@@ -3162,23 +3897,24 @@
     });
     g3WaterwayGroup.add(shyLogBoom);
 
-    // Gimmick 4: Stage 3 Central Golden Grand Staircase (X = 0, Z = -86.6 .. -95.0)
+    // Gimmick 4: Stage 3 Central Golden Grand Staircase
     const g4SolarStair = new THREE.Group();
     g4SolarStair.position.set(0, -3.2, -90.8);
     for (let s = 0; s < 6; s++) {
-      const step = buildCarvedStoneBridgeSpan(2.72, 1.36, 0.36);
+      const step = buildCarvedStoneBridgeSpan(2.72, 1.36, 0.36, 80 + s * 11);
       step.position.set(0, Math.sin((s / 5) * Math.PI) * 0.25, 3.5 - s * 1.4);
       g4SolarStair.add(step);
     }
     worldGroup.add(g4SolarStair);
 
-    // Gimmick 5: Stage 3 Left Moon-Shadow Floating Stone Bridge (X = -3.8, Z = -86.6 .. -95.0) + Carved Owl Shutter
+    // Gimmick 5: Stage 3 Left Moon-Shadow Floating Stone Bridge + Carved Owl Shutter
     const g5MoonBridge = new THREE.Group();
     g5MoonBridge.position.set(-3.8, -3.0, -90.8);
     const moonStones = [];
     const floatTopGeo = createIrregularFlagstoneGeometry(7, 88.2);
     floatTopGeo.translate(0, 0.045, 0);
     floatTopGeo.scale(1.65, 2.2, 1.65);
+    bakeHeightVertexAO(floatTopGeo, -0.18, 0.12, 0.45, 0.98);
     const floatRootGeo = createDripstoneClusterGeometry(true, 1);
     floatRootGeo.scale(0.85, 0.52, 0.85);
 
@@ -3200,10 +3936,17 @@
     owlShutterDoor.position.set(-3.8, 3.2, -86.3);
     worldGroup.add(owlShutterDoor);
 
-    // Gimmick 6: Stage 3 Right Rainbow Hidden Crystal Slope (Translucent Faceted Crystal Steps + Inner Core + Stone Kerbs)
+    // Gimmick 6: Stage 3 Right Rainbow Hidden Crystal Slope
     const g6RainbowSlope = new THREE.Group();
     g6RainbowSlope.position.set(3.8, -3.4, -90.8);
     const rainbowMatNames = ['gemAmber', 'gemEmerald', 'gemSapphire', 'gemRose'];
+    const rainbowKerbGeo = bakeHeightVertexAO(
+      new CaveTextures.RoundedBoxGeometry(0.16, 0.36, 1.28, 2, 0.04),
+      -0.18,
+      0.18,
+      0.52,
+      0.96
+    );
     for (let s = 0; s < 6; s++) {
       const stepGrp = new THREE.Group();
       stepGrp.position.set(0, Math.sin((s / 5) * Math.PI) * 0.38, 3.5 - s * 1.4);
@@ -3218,10 +3961,7 @@
       );
       stepGrp.add(innerVein, crystalSlab);
       [-1, 1].forEach((side) => {
-        const kerb = new THREE.Mesh(
-          new CaveTextures.RoundedBoxGeometry(0.16, 0.36, 1.28, 2, 0.04),
-          materials.bridgeStone
-        );
+        const kerb = new THREE.Mesh(rainbowKerbGeo, materials.bridgeStone);
         kerb.position.x = side * 1.16;
         stepGrp.add(kerb);
       });
@@ -3229,11 +3969,22 @@
     }
     worldGroup.add(g6RainbowSlope);
 
-    // Soft walk target indicator ring on floor (pure visual ripple, zero text)
+    // Safety Pass: guarantee every mesh referencing a vertexColors:true material owns a valid `color` attribute
+    worldGroup.traverse((obj) => {
+      if (obj.isMesh && obj.geometry && obj.material && !Array.isArray(obj.material)) {
+        if (obj.material.vertexColors && !obj.geometry.attributes.color) {
+          obj.geometry.computeBoundingBox();
+          const bb = obj.geometry.boundingBox;
+          bakeHeightVertexAO(obj.geometry, bb ? bb.min.y : -0.5, bb ? bb.max.y : 0.5, 0.55, 0.98);
+        }
+      }
+    });
+
+    // Soft walk target indicator ring on floor
     const targetRingGeo = new THREE.RingGeometry(0.24, 0.36, 32);
     targetRingGeo.rotateX(-Math.PI / 2);
     const targetRingMat = new THREE.MeshBasicMaterial({
-      color: CaveTextures.oklchToHex(0.82, 0.15, 80),
+      color: CaveTextures.oklchToHex(0.82, 0.15, 96),
       transparent: true,
       opacity: 0.0,
       side: THREE.DoubleSide,
@@ -3263,6 +4014,7 @@
       stalagmiteInstances,
       puddles,
       stoneLanterns,
+      fireflyClusterLights,
       waymarkerLights,
       mossInstances,
       mushroomInstances,
