@@ -1,13 +1,13 @@
 /* ============================================================================
-   js/town_bake.js — Zig comptime法の考え方に基づく初期化時確定データ生成モジュール
+   js/town_bake.js — Zig comptime法の考え方に基づく初期化時確定データ生成モジュール（v3）
    ----------------------------------------------------------------------------
    【設計原則（Zig comptime法の移植）】
-   1. 町の地形（北側丘陵段丘テラス含む）・海・個性化建物4棟・住民窓8か所・畑（野菜16株＋花畑72株）・
-      乾いた池（蓮5枚＋カエル6匹）・洗濯物（物干し3基12枚）・運動会広場（走者/応援6体＋玉入れ2基＋
-      万国旗16枚）・安全避雷針7基・お祭り屋台3棟＆提灯16灯・巨大扇風機・3樹種クラスター木立36本・
-      自然割石群生90個・立体草束220株・横桟連結木柵48本・有機水たまり10個・複合遠景島嶼6基・
-      2重外周連山・遠景積雲バンド7群・前景フレーミング＆旋回カモメ3羽の全配置と、
-      各場所の「雨および稲妻への反応ルール」を、ゲーム開始前の初期化フェーズ（comptime相当）で
+   1. 町の地形（北側丘陵段丘テラス含む）・海・個性化建物4棟・住民窓8か所・畑（個体ゆらぎ付き野菜16株＋
+      花畑72株）・乾いた池（蓮5枚＋カエル6匹）・洗濯物（物干し3基12枚）・運動会広場（走者/応援6体＋
+      玉入れ2基＋万国旗16枚）・安全避雷針7基・お祭り屋台3棟＆提灯16灯・巨大扇風機・色相明度多様化
+      3樹種クラスター木立36本・自然割石群生90個・立体草束220株・横桟連結木柵48本・有機水たまり10個・
+      複合遠景島嶼6基・3層独立山塊群・遠景積雲バンド7群・前景フレーミング＆沿岸中高度旋回カモメ3羽の
+      全配置と、各場所の「雨および稲妻への反応ルール」を、ゲーム開始前の初期化フェーズ（comptime相当）で
       決定論的シードPRNGにより一括手続き生成し、deepFreezeで完全不変データとして確定させる。
    2. 雲の水量（0.00〜1.00）に応じた段階（乾燥・第1段階：霧雨・第2段階：大雨と虹・第3段階：かみなり雲）
       および1%刻み101要素の O(1) ルックアップテーブル（WATER_STAGE_LUT）を初期化時に確定・凍結する。
@@ -303,25 +303,31 @@
 
     // -------------------------------------------------------------------------
     // 4. 4大スポットの配置と「雨への反応」comptime定義
+    //    野菜16株に ±0.08m の植え付けゆらぎ・成熟スケール差 (0.85〜1.16)・傾き差 (±0.08 rad) を付与
     // -------------------------------------------------------------------------
     const VEGETABLE_SLOTS = [];
     const vegTypes = ['tomato', 'carrot', 'pumpkin', 'cabbage'];
     const farmCenter = { x: -1.4, z: -3.9 };
     for (let row = 0; row < 4; row++) {
-      const rz = +(farmCenter.z - 1.32 + row * 0.88).toFixed(3);
+      const baseRz = farmCenter.z - 1.32 + row * 0.88;
       const vType = vegTypes[row];
       for (let col = 0; col < 4; col++) {
-        const rx = +(farmCenter.x - 1.56 + col * 1.04).toFixed(3);
+        const baseRx = farmCenter.x - 1.56 + col * 1.04;
+        const jx = (rng() - 0.5) * 0.16;
+        const jz = (rng() - 0.5) * 0.16;
         VEGETABLE_SLOTS.push({
           index: row * 4 + col,
           row: row,
           col: col,
           vegType: vType,
-          x: rx,
+          x: +(baseRx + jx).toFixed(3),
           y: 0.16,
-          z: rz,
+          z: +(baseRz + jz).toFixed(3),
           bloomThreshold: +((row * 4 + col) / 18 * 0.72 + 0.08).toFixed(3),
-          rotY: +(rng() * TAU).toFixed(3)
+          rotY: +(rng() * TAU).toFixed(3),
+          matureScale: +(0.85 + rng() * 0.31).toFixed(3),
+          tiltX: +((rng() - 0.5) * 0.16).toFixed(3),
+          tiltZ: +((rng() - 0.5) * 0.16).toFixed(3)
         });
       }
     }
@@ -557,7 +563,7 @@
       return false;
     }
 
-    // 木々36本（広葉樹20＋海岸糸杉10＋花果樹6）：南手前中央を開けて島の岩崖を見せ、家屋背後〜外周に自然な木立と眺望ギャップを形成
+    // 木々36本（広葉樹20＋海岸糸杉10＋花果樹6）：色相幅 -20°〜+22°・明度差・樹冠広がり差を付与
     const rawTreeSpecs = [
       // 花果樹 6本（家屋脇・畑近くの彩り果樹）
       { x: 0.68, z: -7.75, scale: 0.86, species: 'fruit' },
@@ -573,7 +579,6 @@
       { x: -2.20, z: -11.25, scale: 1.16, species: 'cypress' },
       { x: -1.05, z: -11.05, scale: 0.96, species: 'broadleaf' },
       { x: -4.15, z: -9.05, scale: 0.92, species: 'broadleaf' },
-      // → x = -0.9〜+1.5 は北の遠山が見える眺望ギャップ
 
       // 北中央段丘背後クラスター（広葉樹3＋糸杉2）
       { x: 1.75, z: -11.35, scale: 1.22, species: 'broadleaf' },
@@ -581,7 +586,6 @@
       { x: 4.15, z: -11.25, scale: 1.06, species: 'broadleaf' },
       { x: 5.25, z: -10.95, scale: 0.94, species: 'broadleaf' },
       { x: 6.15, z: -10.45, scale: 1.12, species: 'cypress' },
-      // → x = 6.3〜8.0 は北東の岬・遠山への眺望ギャップ
 
       // 北東〜東丘陵クラスターA（広葉樹4＋糸杉2）
       { x: 8.15, z: -9.45, scale: 1.16, species: 'cypress' },
@@ -606,7 +610,7 @@
       { x: 8.95, z: 8.15, scale: 1.10, species: 'cypress' },
       { x: 7.85, z: 8.85, scale: 0.94, species: 'broadleaf' },
 
-      // 南西海岸岬の小木立クラスターD（広葉樹2＋糸杉1：手前中央の岩崖を遮らない）
+      // 南西海岸岬の小木立クラスターD（広葉樹2＋糸杉1）
       { x: -3.55, z: 8.85, scale: 1.08, species: 'broadleaf' },
       { x: -4.15, z: 7.85, scale: 1.14, species: 'cypress' },
       { x: -2.65, z: 9.35, scale: 0.92, species: 'broadleaf' }
@@ -619,7 +623,9 @@
       scale: ts.scale,
       species: ts.species,
       rotY: +((idx * 1.93 + rng() * 1.2) % TAU).toFixed(3),
-      hueShift: +((rng() - 0.5) * 16).toFixed(2)
+      hueShift: +(-20 + rng() * 42).toFixed(2),
+      lightnessShift: +((rng() - 0.5) * 0.14).toFixed(3),
+      crownSpread: +(0.88 + rng() * 0.28).toFixed(3)
     }));
 
     // 自然割石 90個
@@ -752,7 +758,7 @@
     }
 
     // -------------------------------------------------------------------------
-    // 8. 空間3層レイヤー（複合遠景島嶼6基・2重外周連山・遠景積雲バンド7群・旋回カモメ3羽）
+    // 8. 空間3層レイヤー（複合遠景島嶼6基・遠景積雲バンド7群・沿岸中高度旋回カモメ3羽）
     // -------------------------------------------------------------------------
     const DISTANT_ISLANDS = [
       { x: -25.5, z: -18.5, rx: 6.2, ry: 2.6, rz: 4.8, rotY: 0.4, treeCount: 4, hasBeacon: true },
@@ -773,10 +779,11 @@
       { angle: 2.55, dist: 69, y: 6.9, scale: 2.8, speed: 0.0048 }
     ];
 
+    // 左上隅密集を解消し、灯台・桟橋・沖合岩礁の上をゆったり大きく巡る沿岸中高度軌道
     const SEAGULL_ORBITS = [
-      { centerX: -9.8, centerZ: -2.2, radiusX: 3.4, radiusZ: 2.6, baseY: 6.6, speed: 0.52, phase: 0.0 },
-      { centerX: -8.6, centerZ: 3.1, radiusX: 2.9, radiusZ: 3.5, baseY: 7.2, speed: 0.46, phase: 2.1 },
-      { centerX: -11.4, centerZ: 0.8, radiusX: 3.8, radiusZ: 2.8, baseY: 7.8, speed: 0.41, phase: 4.2 }
+      { centerX: -8.8, centerZ: -5.4, radiusX: 4.8, radiusZ: 3.4, baseY: 3.35, speed: 0.36, phase: 0.0 },
+      { centerX: -10.6, centerZ: 3.8, radiusX: 4.4, radiusZ: 4.0, baseY: 2.85, speed: 0.31, phase: 2.2 },
+      { centerX: -14.8, centerZ: -0.6, radiusX: 5.6, radiusZ: 4.5, baseY: 4.25, speed: 0.27, phase: 4.3 }
     ];
 
     return deepFreeze({
