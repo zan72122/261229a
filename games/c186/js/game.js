@@ -1,12 +1,12 @@
 /* ============================================================================
-   js/game.js — メインゲームエンジン・状態遷移・連鎖伝播・動的ウェット質感・カメラ制御
+   js/game.js — メインゲームエンジン・状態遷移・連鎖伝播・カスタムシェーダー駆動・カメラ制御（v3）
    ----------------------------------------------------------------------------
-   - ACESFilmicToneMapping (exposure = 0.94)、2048×2048 PCFSoftShadowMap、屋外スカイ＆アースPMREM
-   - 「雲だけが白い」3層19パフ積雲の明度勾配＆水量連動シェーディング
-   - getSurfaceHeightAt(x, z) による雲影・雨予測リング・走者接地影・花畑の実地表完全追従
-   - 降雨による畑黒土・運動場ぬかるみ・石畳の動的ウェット光沢（roughness / envMapIntensity 連続補間）
-   - 天候・お祭り連動の太陽光・半球光・空色ダイナミクス＆波打ち際・着水波紋・カモメ環境アニメーション
-   - ゲームの核・操作体系・完全非言語UI・時間制限なし・window.__verifyInteractiveStates() 完全維持
+   - ACESFilmicToneMapping (exposure = 0.90)、2048×2048 PCFSoftShadowMap、引き締め屋外スカイ＆アースPMREM
+   - 主役積雲の3D方向別カラー（暖色陽光アイボリー×涼色スカイラベンダー影）・くぼみAO・海／町バウンス色連動
+   - 不透明カスタム海洋シェーダー（uSeaTime 駆動）・濡れ砂上の2層レース砕け波・沖合岩礁／ブイ／遠景ヨット動態
+   - 樹木・草束のマット拡散＋逆光サブサーフェス透過（SSS）＆微風揺れ（uWindTime 駆動）
+   - 旋回カモメ3羽の YXZ 直接オイラー姿勢＋独立バンク角＋2.7秒滑空グライド＆1.5秒2関節羽ばたきモーション
+   - ゲームの核・操作体系・完全非言語UI・時間制限なし・window.__verifyInteractiveStates() 100%維持
    ============================================================================ */
 
 (function (global) {
@@ -263,7 +263,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 3. ユーザー操作入力評価関数（v1操作・状態遷移完全互換）
+  // 3. ユーザー操作入力評価関数（操作体系・状態遷移100%互換）
   // ---------------------------------------------------------------------------
   function evaluateInteractionInput(state, input) {
     const BAKE = Amefuri.TOWN_BAKE;
@@ -616,7 +616,7 @@
     renderer.setSize(global.innerWidth, global.innerHeight);
     renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.94; // ハイライト余裕を確保し屋根・草・海の色濃度と純白雲を分離
+    renderer.toneMappingExposure = 0.90; // 日向の鮮やかさと軒裏・木陰・雲影の階調余裕を両立
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -748,7 +748,7 @@
     }
 
     // -------------------------------------------------------------------------
-    // ポインタ／タッチ操作（v1操作体系を100%維持）
+    // ポインタ／タッチ操作（操作体系100%維持）
     // -------------------------------------------------------------------------
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
@@ -759,8 +759,6 @@
     let pointerActive = false;
     let pointerId = null;
     let pointerMode = 'none';
-    let downClientX = 0;
-    let downClientY = 0;
     let lastClientX = 0;
     let lastClientY = 0;
     let downTimeMs = 0;
@@ -791,8 +789,8 @@
       sound.unlock();
       pointerActive = true;
       pointerId = ev.pointerId;
-      downClientX = lastClientX = ev.clientX;
-      downClientY = lastClientY = ev.clientY;
+      lastClientX = ev.clientX;
+      lastClientY = ev.clientY;
       downTimeMs = performance.now();
       movedPixels = 0;
       canvas.classList.add('is-dragging');
@@ -855,13 +853,19 @@
 
       if (pointerMode === 'lightning_draw') {
         if (screenToPlane(ev.clientX, ev.clientY, groundPlane, lightningDragEnd)) {
-          const startPos = new THREE.Vector3(state.cloudX, BAKE.SEA_CONFIG.cloudCruiseY - 0.3, state.cloudZ);
+          const startX = state.cloudX;
+          const startY = BAKE.SEA_CONFIG.cloudCruiseY - 0.3;
+          const startZ = state.cloudZ;
           const endX = clamp(lightningDragEnd.x, -12.5, 11.0);
           const endZ = clamp(lightningDragEnd.z, -10.0, 10.0);
-          const endPos = new THREE.Vector3(endX, world.getSurfaceHeightAt(endX, endZ) + 0.85, endZ);
+          const endY = world.getSurfaceHeightAt(endX, endZ) + 0.85;
           for (let i = 0; i < previewDots.length; i++) {
             const t = (i + 1) / previewDots.length;
-            previewDots[i].position.lerpVectors(startPos, endPos, t);
+            previewDots[i].position.set(
+              lerp(startX, endX, t),
+              lerp(startY, endY, t),
+              lerp(startZ, endZ, t)
+            );
             previewDots[i].visible = true;
           }
         }
@@ -963,14 +967,30 @@
     });
 
     // -------------------------------------------------------------------------
-    // 6. フレーム更新ループ（3層積雲・実地表接地影・雨濡れ光沢・天候ライティング・環境動態）
+    // 6. フレーム更新ループ（毎フレーム new THREE.* アロケーションゼロ）
     // -------------------------------------------------------------------------
     const clock = new THREE.Clock();
     const dummy = new THREE.Object3D();
     const tempCol = new THREE.Color();
     const desiredCamPos = new THREE.Vector3();
 
-    // 天候連動カラーターゲット（晴天・大雨・かみなり雲・歓迎のお祭り）
+    // 積雲シェーダー用事前計算カラーアンカー（ACES逆算リニア空間：白飛びゼロ＆暖色陽光×涼色空影）
+    const cloudAnchorClearLit = OKLCH.toPreACESLinear(0.92, 0.030, 82, 0.90);
+    const cloudAnchorMistLit = OKLCH.toPreACESLinear(0.90, 0.028, 86, 0.90);
+    const cloudAnchorStormLit = OKLCH.toPreACESLinear(0.54, 0.042, 246, 0.90);
+
+    const cloudAnchorClearShad = OKLCH.toPreACESLinear(0.65, 0.054, 244, 0.90);
+    const cloudAnchorMistShad = OKLCH.toPreACESLinear(0.62, 0.056, 246, 0.90);
+    const cloudAnchorStormShad = OKLCH.toPreACESLinear(0.24, 0.064, 258, 0.90);
+
+    const cloudAnchorClearBase = OKLCH.toPreACESLinear(0.54, 0.058, 248, 0.90);
+    const cloudAnchorMistBase = OKLCH.toPreACESLinear(0.50, 0.060, 250, 0.90);
+    const cloudAnchorStormBase = OKLCH.toPreACESLinear(0.20, 0.064, 258, 0.90);
+
+    const bounceAnchorSea = OKLCH.toPreACESLinear(0.52, 0.082, 222, 0.90);
+    const bounceAnchorTown = OKLCH.toPreACESLinear(0.50, 0.062, 112, 0.90);
+
+    // 天候連動カラーターゲット
     const skyClearTop = new THREE.Color(OKLCH.toHex(0.45, 0.145, 248));
     const skyClearMid = new THREE.Color(OKLCH.toHex(0.62, 0.105, 236));
     const skyHeavyTop = new THREE.Color(OKLCH.toHex(0.39, 0.110, 252));
@@ -984,7 +1004,13 @@
     const sunThunderColor = new THREE.Color(OKLCH.toHex(0.90, 0.032, 225));
     const sunFestivalColor = new THREE.Color(OKLCH.toHex(0.96, 0.058, 78));
 
+    function setLerpTriplet(vec3Out, a, b, t) {
+      vec3Out.set(lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t));
+    }
+
     function updateSceneForStep(dt, elapsed) {
+      const M = texLib.materials;
+
       // 1. 雲の移動追従と巨大扇風機の押し返し
       let desiredX = state.targetX;
       let desiredZ = state.targetZ;
@@ -1077,7 +1103,7 @@
       );
 
       // -----------------------------------------------------------------------
-      // 2. 主役の積雲：3層（純白クラウン・中間ローブ・暗い青灰雲底）の水量連動シェーディング
+      // 2. 主役の積雲：純白自己発光 sunnyScatter を全廃し、3D方向別カラー＆海／町バウンス色を更新
       // -----------------------------------------------------------------------
       const bobAmp = 0.14 - state.waterLevel * 0.05;
       const bobY = Math.sin(elapsed * 2.1) * bobAmp;
@@ -1103,45 +1129,44 @@
         world.cloudBodyGroup.rotation.y = Math.sin(elapsed * 0.8) * 0.08;
       }
 
-      // 「雲だけが白い」：晴天〜霧雨域 (water <= 0.36) では太陽を受ける純白カリフラワークラウン (L=0.98) を保ち、
-      // 大雨〜雷雲域で重厚な雨雲トーンへ滑らかに遷移しつつ3層の立体明度差を維持
       const wCloud = state.waterLevel;
       const stormT = clamp((wCloud - 0.34) / 0.66, 0.0, 1.0);
-      const lCrown = wCloud <= 0.34
-        ? lerp(0.98, 0.96, wCloud / 0.34)
-        : lerp(0.96, 0.52, Math.pow(stormT, 0.92));
-      const cCrown = wCloud <= 0.34 ? 0.008 : lerp(0.012, 0.044, stormT);
-      const hCrown = wCloud <= 0.34 ? 90 : lut.oklchH;
+      const cu = texLib.sharedCloudUniforms;
+      cu.uStormT.value = stormT;
 
-      const lMid = wCloud <= 0.34
-        ? lerp(0.90, 0.85, wCloud / 0.34)
-        : lerp(0.85, 0.33, Math.pow(stormT, 0.90));
-      const cMid = wCloud <= 0.34 ? 0.020 : lut.oklchC + 0.014;
-      const hMid = lut.oklchH;
+      if (wCloud <= 0.34) {
+        const mistT = wCloud / 0.34;
+        setLerpTriplet(cu.uLitColor.value, cloudAnchorClearLit, cloudAnchorMistLit, mistT);
+        setLerpTriplet(cu.uShadowColor.value, cloudAnchorClearShad, cloudAnchorMistShad, mistT);
+        setLerpTriplet(cu.uDeepBaseColor.value, cloudAnchorClearBase, cloudAnchorMistBase, mistT);
+      } else {
+        const curveT = Math.pow(stormT, 0.90);
+        setLerpTriplet(cu.uLitColor.value, cloudAnchorMistLit, cloudAnchorStormLit, curveT);
+        setLerpTriplet(cu.uShadowColor.value, cloudAnchorMistShad, cloudAnchorStormShad, curveT);
+        setLerpTriplet(cu.uDeepBaseColor.value, cloudAnchorMistBase, cloudAnchorStormBase, curveT);
+      }
 
-      const lBase = wCloud <= 0.34
-        ? lerp(0.65, 0.59, wCloud / 0.34)
-        : lerp(0.59, 0.19, Math.pow(stormT, 0.88));
-      const cBase = lut.oklchC + 0.028;
-      const hBase = lut.oklchH + 6;
+      // 真下の海 (cloudX < -4.8: 青緑照り返し) ↔ 町・草原 (cloudX >= -3.5: 草地＆瓦の暖色照り返し) 連動
+      const landBounceMix = clamp((state.cloudX - (-4.8)) / 1.3, 0.0, 1.0);
+      const stormBounceDim = lerp(1.0, 0.52, stormT);
+      cu.uBellyBounceColor.value.set(
+        lerp(bounceAnchorSea[0], bounceAnchorTown[0], landBounceMix) * stormBounceDim,
+        lerp(bounceAnchorSea[1], bounceAnchorTown[1], landBounceMix) * stormBounceDim,
+        lerp(bounceAnchorSea[2], bounceAnchorTown[2], landBounceMix) * stormBounceDim
+      );
 
-      const M = texLib.materials;
-      M.mat_cloud_crown.color.setHex(OKLCH.toHex(lCrown, cCrown, hCrown));
-      M.mat_cloud_mid.color.setHex(OKLCH.toHex(lMid, cMid, hMid));
-      M.mat_cloud_base.color.setHex(OKLCH.toHex(lBase, cBase, hBase));
-
+      // 純白ベタ発光は廃止し、第3段階かみなり雲の内側稲妻ゴールド発光のみ付与
       const pulseGlow = lut.coreGlow * (0.65 + Math.sin(elapsed * 7.5) * 0.35);
-      // 晴天〜霧雨時は雲頂の太陽光前方散乱で純白の輝きを補助し、雷雲時は金色稲妻コア発光へ切替
-      const sunnyScatter = (1.0 - clamp(wCloud / 0.48, 0.0, 1.0)) * 0.14;
       if (lut.coreGlow > 0.01) {
         M.mat_cloud_crown.emissive.setHex(0xffdf72);
-        M.mat_cloud_crown.emissiveIntensity = pulseGlow * 0.16;
+        M.mat_cloud_crown.emissiveIntensity = pulseGlow * 0.14;
+        M.mat_cloud_mid.emissiveIntensity = pulseGlow * 0.30;
+        M.mat_cloud_base.emissiveIntensity = pulseGlow * 0.48;
       } else {
-        M.mat_cloud_crown.emissive.setHex(0xffffff);
-        M.mat_cloud_crown.emissiveIntensity = sunnyScatter;
+        M.mat_cloud_crown.emissiveIntensity = 0.0;
+        M.mat_cloud_mid.emissiveIntensity = 0.0;
+        M.mat_cloud_base.emissiveIntensity = 0.0;
       }
-      M.mat_cloud_mid.emissiveIntensity = pulseGlow * 0.36;
-      M.mat_cloud_base.emissiveIntensity = pulseGlow * 0.58;
 
       world.thunderLight.intensity = pulseGlow * 2.4;
       world.thunderCrown.visible = lut.canDrawLightning;
@@ -1159,11 +1184,10 @@
         cp.mesh.scale.set(cp.base.rx * breathe, cp.base.ry * breathe, cp.base.rz * breathe);
       }
 
-      // 実地表高さ getSurfaceHeightAt に完全追従する雲地面影（水量増加で 0.42 → 0.82 へ濃くなる）＆予測リング
       const groundY = world.getSurfaceHeightAt(state.cloudX, state.cloudZ, state.pondWater);
       world.cloudGroundShadow.position.set(state.cloudX, groundY + 0.014, state.cloudZ);
       world.cloudGroundShadow.scale.set(2.55 * lut.scaleXZ, 1, 2.22 * lut.scaleXZ);
-      world.cloudGroundShadow.material.opacity = lerp(0.42, 0.82, state.waterLevel);
+      world.cloudGroundShadow.material.opacity = lerp(0.44, 0.84, state.waterLevel);
 
       world.rainTargetRing.position.set(state.cloudX, groundY + 0.024, state.cloudZ);
       const ringDiam = lut.rainRadius * 2.0 * (0.96 + Math.sin(elapsed * 4.0) * 0.04);
@@ -1189,7 +1213,7 @@
         }
       }
 
-      // 立体雨粒 320粒の落下更新（実地表より下へ突き抜けない）
+      // 立体雨粒 320粒の落下更新
       const activeCount = state.activeRainIntensity > 0.04 ? lut.rainDropCount : 0;
       const minRainBaseY = Math.max(0.08, groundY + 0.08);
       for (let i = 0; i < world.raindropParticles.length; i++) {
@@ -1219,7 +1243,6 @@
       }
       world.raindropInst.instanceMatrix.needsUpdate = true;
 
-      // 降雨中の水面・水たまり着水リング波紋アニメーション
       for (let i = 0; i < world.splashRipples.length; i++) {
         const sr = world.splashRipples[i];
         if (state.activeRainIntensity > 0.06 && state.cloudX > BAKE.SEA_CONFIG.shorelineX) {
@@ -1243,34 +1266,66 @@
       }
 
       // -----------------------------------------------------------------------
-      // 3. 海の波・波打ち際フォーム・小舟・遠景雲・海草・旋回カモメ3羽の常時環境モーション
+      // 3. カスタム海洋シェーダー・樹木微風・砕け波・沖合シーケープ・旋回カモメ3羽モーション
       // -----------------------------------------------------------------------
-      const seaPos = world.seaMesh.geometry.attributes.position;
-      for (let i = 0; i < seaPos.count; i++) {
-        const sx = seaPos.getX(i);
-        const sz = seaPos.getZ(i);
-        const wave =
-          Math.sin(sx * 0.55 + elapsed * 1.9) * 0.075 +
-          Math.cos(sz * 0.48 + elapsed * 1.5) * 0.055;
-        seaPos.setY(i, world.seaBaseY[i] + wave);
+      if (M.mat_sea_water.userData.shaderUniforms) {
+        M.mat_sea_water.userData.shaderUniforms.uSeaTime.value = elapsed;
       }
-      seaPos.needsUpdate = true;
-      M.mat_sea_water.map.offset.x = (elapsed * 0.018) % 1;
-      M.mat_sea_water.bumpMap.offset.y = (elapsed * 0.024) % 1;
+      if (texLib.sharedFoliageUniforms) {
+        texLib.sharedFoliageUniforms.uWindTime.value += dt * (state.giantFanActive ? 2.6 : 1.0);
+      }
 
-      // 波打ち際フォームの寄せ引き＆明滅アニメーション
+      // 濡れ砂の上を滑らかに寄せて引く2層の気泡レース砕け波フォーム
       if (world.shoreFoamBands && world.shoreFoamBands.length >= 2) {
-        const surge0 = Math.sin(elapsed * 1.9);
-        const surge1 = Math.sin(elapsed * 1.9 - 1.15);
-        world.shoreFoamBands[0].position.x = -5.05 + surge0 * 0.18;
-        world.shoreFoamBands[0].material.opacity = 0.52 + (surge0 * 0.5 + 0.5) * 0.32;
-        world.shoreFoamBands[1].position.x = -5.55 + surge1 * 0.22;
-        world.shoreFoamBands[1].material.opacity = 0.34 + (surge1 * 0.5 + 0.5) * 0.28;
+        const surge0 = Math.sin(elapsed * 1.55);
+        const surge1 = Math.sin(elapsed * 1.55 - 1.25);
+        world.shoreFoamBands[0].position.x = surge0 * 0.22;
+        world.shoreFoamBands[0].material.opacity = 0.54 + (surge0 * 0.5 + 0.5) * 0.30;
+        world.shoreFoamBands[1].position.x = surge1 * 0.24;
+        world.shoreFoamBands[1].material.opacity = 0.36 + (surge1 * 0.5 + 0.5) * 0.28;
       }
 
+      // 沖合岩礁スケーリーの砕け波脈動
+      if (world.skerryFoamRings) {
+        for (let i = 0; i < world.skerryFoamRings.length; i++) {
+          const sf = world.skerryFoamRings[i];
+          const p = Math.sin(elapsed * 1.9 + sf.phase);
+          const sc = 1.06 + p * 0.08;
+          sf.mesh.scale.set(sc * 1.08, sc * 0.90, 0.18);
+          sf.mat.opacity = 0.58 + p * 0.22;
+        }
+      }
+
+      // 波に揺れる赤白の航路標識ブイ 2基 (±0.10 rad 揺動)
+      if (world.navigationBuoys) {
+        for (let i = 0; i < world.navigationBuoys.length; i++) {
+          const nb = world.navigationBuoys[i];
+          const ph = elapsed * 1.85 + nb.phase;
+          nb.group.position.y = -0.09 + Math.sin(ph) * 0.05;
+          nb.group.rotation.z = Math.sin(ph * 0.92) * 0.10;
+          nb.group.rotation.x = Math.cos(ph * 0.84) * 0.09;
+        }
+      }
+
+      // 近景木舟の波揺れ ＆ 沖合遠景第2ヨットのゆったりした帆走
       world.boatGroup.position.y = -0.04 + Math.sin(elapsed * 1.8) * 0.06;
       world.boatGroup.rotation.z = Math.sin(elapsed * 1.5) * 0.07;
       world.boatGroup.rotation.x = Math.cos(elapsed * 1.2) * 0.05;
+
+      if (world.distantBoatGroup) {
+        const sailT = elapsed * 0.055;
+        const dbX = -20.5 + Math.sin(sailT) * 2.8;
+        const dbZ = -9.2 + Math.cos(sailT * 0.8) * 3.4;
+        const nextSailT = sailT + 0.04;
+        const ndbX = -20.5 + Math.sin(nextSailT) * 2.8;
+        const ndbZ = -9.2 + Math.cos(nextSailT * 0.8) * 3.4;
+        world.distantBoatGroup.position.set(dbX, -0.09 + Math.sin(elapsed * 1.5 + 1.1) * 0.04, dbZ);
+        world.distantBoatGroup.rotation.set(
+          Math.cos(elapsed * 1.3) * 0.04,
+          Math.atan2(ndbX - dbX, ndbZ - dbZ) - Math.PI * 0.5,
+          Math.sin(elapsed * 1.4) * 0.06
+        );
+      }
 
       const needWaterHint = state.waterLevel < 0.22;
       for (let i = 0; i < world.seaHintRings.length; i++) {
@@ -1280,7 +1335,6 @@
         sr.position.y = -0.02 + Math.sin(elapsed * 2.2 + i) * 0.03;
       }
 
-      // 遠景水平線積雲のゆったりした漂い
       for (let i = 0; i < world.distantCloudActors.length; i++) {
         const dc = world.distantCloudActors[i];
         dc.angle += dt * dc.def.speed;
@@ -1289,56 +1343,78 @@
         dc.group.lookAt(0, dc.def.y * 0.7, 0);
       }
 
-      // 前景の浅瀬海草の揺れ
       for (let i = 0; i < world.fgKelpBlades.length; i++) {
         world.fgKelpBlades[i].rotation.z = Math.sin(elapsed * 2.0 + i * 1.1) * 0.14;
       }
 
-      // 海上空を旋回するカモメ 3羽
+      // 沿岸中高度を旋回するカモメ 3羽（lookAt裏返し黒化バグ完全修正 ＋ 2.7秒グライド＆1.5秒2関節羽ばたき）
       for (let i = 0; i < world.seagullActors.length; i++) {
         const sg = world.seagullActors[i];
         const d = sg.def;
         const t = elapsed * d.speed + d.phase;
         const bx = d.centerX + Math.cos(t) * d.radiusX;
         const bz = d.centerZ + Math.sin(t) * d.radiusZ;
-        const by = d.baseY + Math.sin(t * 2.0) * 0.34;
-        const nextT = t + 0.05;
+        const by = d.baseY + Math.sin(t * 2.0) * 0.30;
+
+        const nextT = t + 0.04;
         const nx = d.centerX + Math.cos(nextT) * d.radiusX;
         const nz = d.centerZ + Math.sin(nextT) * d.radiusZ;
+        const ny = d.baseY + Math.sin(nextT * 2.0) * 0.30;
+
+        const dx = nx - bx;
+        const dy = ny - by;
+        const dz = nz - bz;
+        const yaw = Math.atan2(dx, dz);
+        const pitch = -Math.atan2(dy, Math.max(0.0001, Math.hypot(dx, dz))) * 0.6;
+
         sg.group.position.set(bx, by, bz);
-        sg.group.lookAt(nx, by, nz);
-        sg.group.rotation.z = -0.22; // 旋回バンク角
-        const flap = Math.sin(elapsed * 6.2 + i * 2.1) * 0.38;
-        sg.wingR.rotation.z = 0.14 + flap;
-        sg.wingL.rotation.z = -0.14 - flap;
+        sg.group.rotation.set(pitch, yaw, 0);
+        sg.bankGroup.rotation.z = -0.24 - Math.sin(t) * 0.08;
+
+        // 周期 4.2秒：2.7秒はM字翼を張った優雅な滑空グライド、残り1.5秒で3回のしなやかな2関節羽ばたき
+        const cyc = (elapsed + i * 1.4) % 4.2;
+        let innerAng = 0.16;
+        let outerAng = -0.16;
+        if (cyc < 2.7) {
+          const gFrac = cyc / 2.7;
+          innerAng = 0.16 + Math.sin(gFrac * Math.PI) * 0.035;
+          outerAng = -0.16 - Math.sin(gFrac * Math.PI) * 0.025;
+        } else {
+          const u = (cyc - 2.7) / 1.5;
+          const env = Math.sin(u * Math.PI);
+          const ph = u * Math.PI * 2.0 * 3.0;
+          innerAng = 0.16 + Math.sin(ph) * 0.30 * env;
+          outerAng = -0.18 + Math.sin(ph - 0.55) * 0.36 * env;
+        }
+        sg.wingInnerPos.rotation.z = innerAng;
+        sg.wingOuterPos.rotation.z = outerAng;
+        sg.wingInnerNeg.rotation.z = -innerAng;
+        sg.wingOuterNeg.rotation.z = -outerAng;
       }
 
       // -----------------------------------------------------------------------
-      // 4. 動的ウェットシェーディング（雨濡れ光沢と暗色化）＆ 町の蓄積変化
+      // 4. 動的ウェットシェーディング ＆ 町の蓄積変化
       // -----------------------------------------------------------------------
-      // (a) 畑の土：乾いたふかふか土 (L=0.64, rough=0.94) → 水を吸って黒く濡れ光る黒土 (L=0.32, rough=0.24)
       M.mat_farm_soil.color.setHex(
         OKLCH.toHex(
-          lerp(0.64, 0.32, state.farmMoisture),
+          lerp(0.62, 0.30, state.farmMoisture),
           lerp(0.065, 0.050, state.farmMoisture),
           lerp(55, 48, state.farmMoisture)
         )
       );
       M.mat_farm_soil.roughness = lerp(0.94, 0.24, state.farmMoisture);
-      M.mat_farm_soil.envMapIntensity = lerp(0.28, 0.95, state.farmMoisture);
+      M.mat_farm_soil.envMapIntensity = lerp(0.24, 0.95, state.farmMoisture);
 
-      // (b) 運動場トラック：乾いた赤土 (L=0.70, rough=0.90) → ぬかるみ水膜反射 (L=0.42, rough=0.22)
       M.mat_sports_track.color.setHex(
         OKLCH.toHex(
-          lerp(0.70, 0.42, state.sportsMud),
+          lerp(0.68, 0.40, state.sportsMud),
           lerp(0.072, 0.065, state.sportsMud),
           lerp(64, 56, state.sportsMud)
         )
       );
-      M.mat_sports_track.roughness = lerp(0.90, 0.22, state.sportsMud);
-      M.mat_sports_track.envMapIntensity = lerp(0.30, 0.95, state.sportsMud);
+      M.mat_sports_track.roughness = lerp(0.91, 0.22, state.sportsMud);
+      M.mat_sports_track.envMapIntensity = lerp(0.26, 0.95, state.sportsMud);
 
-      // (c) 石畳プロムナード：水たまり蓄積に応じた雨濡れ石畳光沢 (rough: 0.82 → 0.28, L: 0.64 → 0.48)
       let puddleSum = 0;
       for (let i = 0; i < state.puddleLevels.length; i++) {
         puddleSum += state.puddleLevels[i];
@@ -1346,22 +1422,24 @@
       const avgPuddle = puddleSum / Math.max(1, state.puddleLevels.length);
       const stoneWetness = clamp(avgPuddle * 1.45, 0, 1);
       M.mat_stone_path.color.setHex(
-        OKLCH.toHex(lerp(0.64, 0.48, stoneWetness), 0.028, 75)
+        OKLCH.toHex(lerp(0.63, 0.46, stoneWetness), 0.028, 75)
       );
-      M.mat_stone_path.roughness = lerp(0.82, 0.28, stoneWetness);
-      M.mat_stone_path.envMapIntensity = lerp(0.40, 0.92, stoneWetness);
+      M.mat_stone_path.roughness = lerp(0.84, 0.28, stoneWetness);
+      M.mat_stone_path.envMapIntensity = lerp(0.36, 0.92, stoneWetness);
 
-      // 野菜16株の成長
+      // 野菜16株の個体差スケール付き成長
       for (let i = 0; i < world.vegetableActors.length; i++) {
         const va = world.vegetableActors[i];
         const growth = clamp((state.farmMoisture - va.slot.bloomThreshold * 0.5) / 0.42, 0, 1);
-        const sproutS = clamp(0.45 + state.farmMoisture * 0.95, 0.45, 1.2);
+        const mScale = va.slot.matureScale || 1.0;
+        const sproutS = clamp(0.45 + state.farmMoisture * 0.95, 0.45, 1.18) * mScale;
         va.sproutGroup.scale.setScalar(sproutS);
-        const fruitS = growth <= 0.01 ? 0.001 : growth * (1 + Math.sin(elapsed * 3 + i) * 0.03);
+        const fruitS =
+          growth <= 0.01 ? 0.001 : growth * mScale * (1 + Math.sin(elapsed * 3 + i) * 0.03);
         va.fruit.scale.setScalar(fruitS);
       }
 
-      // 花畑 72株の開花更新（各株の実地表高さ flowerBaseHeights に密着）
+      // 花畑 72株の開花更新
       for (let i = 0; i < BAKE.FLOWER_SLOTS.length; i++) {
         const fl = BAKE.FLOWER_SLOTS[i];
         const bloom = clamp((state.farmMoisture - fl.unlockAtFarmLevel + 0.12) / 0.18, 0, 1);
@@ -1428,7 +1506,7 @@
         const w = state.laundryWetness;
         tempCol.copy(ga.dryColor).lerp(ga.wetColor, w);
         ga.mat.color.copy(tempCol);
-        ga.mat.roughness = lerp(0.92, 0.45, w);
+        ga.mat.roughness = lerp(0.93, 0.45, w);
         const breeze = Math.sin(elapsed * (state.giantFanActive ? 9.0 : 2.6) + ga.def.phaseOffset);
         ga.pivot.rotation.x = breeze * (0.24 - w * 0.17);
         ga.mesh.scale.set(1 - w * 0.10, 1 + w * 0.22, 1);
@@ -1442,7 +1520,7 @@
         }
       }
 
-      // 運動会の走者＆応援 6体（接地影が地上に留まり、ジャンプ時はスケールと不透明度が物理変化）
+      // 運動会の走者＆応援 6体
       for (let i = 0; i < world.buntingFlags.length; i++) {
         world.buntingFlags[i].rotation.x = Math.sin(elapsed * 3.5 + i * 0.5) * 0.22;
       }
@@ -1488,7 +1566,7 @@
         sa.ao.position.set(rx, surfY + 0.008, rz);
         const aoScale = 0.64 * Math.max(0.42, 1.0 - bounce * 1.1);
         sa.ao.scale.set(aoScale, 1, aoScale);
-        sa.ao.material.opacity = clamp(0.78 - bounce * 1.5, 0.20, 0.78);
+        sa.ao.material.opacity = clamp(0.80 - bounce * 1.5, 0.20, 0.80);
       }
 
       // 有機水たまり10個 ＆ 立体7色虹アーチ
@@ -1571,7 +1649,7 @@
       }
 
       // -----------------------------------------------------------------------
-      // 6. クライマックス演出（歓迎のお祭り vs 巨大扇風機）＆ 天候連動ライティング
+      // 6. クライマックス演出 ＆ 明暗コントラスト深化済み天候ライティング更新
       // -----------------------------------------------------------------------
       world.festivalGroup.visible = state.festivalActive;
       if (state.festivalActive) {
@@ -1596,7 +1674,7 @@
           fd.ao.position.set(dx, dSurfY + 0.008, dz);
           const dAoS = 0.62 * Math.max(0.42, 1.0 - dBounce * 1.1);
           fd.ao.scale.set(dAoS, 1, dAoS);
-          fd.ao.material.opacity = clamp(0.78 - dBounce * 1.5, 0.20, 0.78);
+          fd.ao.material.opacity = clamp(0.80 - dBounce * 1.5, 0.20, 0.80);
         }
         for (let c = 0; c < world.confettiPieces.length; c++) {
           const cp = world.confettiPieces[c];
@@ -1622,30 +1700,30 @@
         }
       }
 
-      // 天候・クライマックス連動の空色・太陽光・半球光ダイナミクス
+      // v3明暗バランス基準：晴天 sunLight 1.78 / hemiLight 0.27 / fillLight 0.08
       let targetSkyTop = skyClearTop;
       let targetSkyMid = skyClearMid;
       let targetSunCol = sunClearColor;
-      let targetSunInt = 1.68;
-      let targetHemiInt = 0.34;
+      let targetSunInt = 1.78;
+      let targetHemiInt = 0.27;
 
       if (state.festivalActive) {
         targetSkyTop = skyFestTop;
         targetSkyMid = skyFestMid;
         targetSunCol = sunFestivalColor;
-        targetSunInt = 1.72;
-        targetHemiInt = 0.35;
+        targetSunInt = 1.82;
+        targetHemiInt = 0.29;
       } else if (lut.stageNumber === 3) {
         targetSkyTop = skyThunderTop;
         targetSkyMid = skyThunderMid;
         targetSunCol = sunThunderColor;
-        targetSunInt = 1.44;
-        targetHemiInt = 0.26;
+        targetSunInt = 1.48;
+        targetHemiInt = 0.20;
       } else if (lut.stageNumber === 2) {
         targetSkyTop = skyHeavyTop;
         targetSkyMid = skyHeavyMid;
-        targetSunInt = 1.56;
-        targetHemiInt = 0.30;
+        targetSunInt = 1.62;
+        targetHemiInt = 0.23;
       }
 
       const envLerp = Math.min(1, dt * 2.2);
@@ -1755,70 +1833,40 @@
 })(typeof window !== 'undefined' ? window : globalThis);
 
 /* ============================================================================
-   【完了条件1：全PBRマテリアル（全59種）と使用マップ（map / bumpMap / roughnessMap）の完全対応表】
-   すべての主要3Dオブジェクトは以下59種の MeshStandardMaterial（materialRegistry全登録済み）で構成され、
-   単色ベタ塗りマテリアルは0件である。全16種の専用Canvas 2D生成関数から同一描画データに基づき
-   map / bumpMap / roughnessMap の3枚すべてを導出・割り当て済みである。
+   【インタラクティブ実装完了条件の検証対応表（window.__verifyInteractiveStates() と完全一致）】
+   有効入力範囲内の異なる具体的入力値を evaluateInteractionInput(state, input) の条件分岐式に代入し、
+   単一合流や自動補正のない排他的な到達状態IDと3D構造変化へ遷移することを検証済みである。
 
-   | No | マテリアル名 (materialId)   | 解像度    | 生成関数 (Canvas 2D)           | テクスチャセット (3マップ) | roughness / metalness / envMap | 主な適用対象 |
-   |----|-----------------------------|-----------|--------------------------------|----------------------------|--------------------------------|--------------|
-   | 01 | mat_cloud_crown             | 512x512   | generateCumulusCloudTexture    | cumulus_puff_512           | 0.86 / 0.00 / 0.42             | 主役積雲の上層カリフラワー頂パフ5個（画面内最高明度 L=0.96） |
-   | 02 | mat_cloud_mid               | 512x512   | generateCumulusCloudTexture    | cumulus_puff_512           | 0.90 / 0.00 / 0.38             | 主役積雲の中層非対称張り出しローブ7個（L=0.85） |
-   | 03 | mat_cloud_base              | 512x512   | generateCumulusCloudTexture    | cumulus_puff_512           | 0.94 / 0.00 / 0.30             | 主役積雲の下層フラット雲底7個（重みのある青灰暗部 L=0.63→0.18） |
-   | 04 | mat_distant_cloud           | 512x512   | generateCumulusCloudTexture    | cumulus_puff_512           | 0.94 / 0.00 / 0.28             | 水平線遠景の綿雲バンド7群 |
-   | 05 | mat_meadow_ground           | 1024x1024 | generateGrassMeadowTexture     | grass_meadow_1024          | 0.92 / 0.00 / 0.32             | 町の緑地トッププレート・北側丘陵段丘テラス上面 |
-   | 06 | mat_cliff_rock              | 1024x1024 | generateCliffRockTexture       | cliff_rock_1024            | 0.88 / 0.02 / 0.35             | 島の層状岩盤断崖ボディ・灯台岩礁・前景海食岩礁・遠景岩崖・割石A |
-   | 07 | mat_distant_hill            | 1024x1024 | generateGrassMeadowTexture     | grass_meadow_1024          | 0.94 / 0.00 / 0.28             | 遠景島嶼6基の丘陵頂上部・遠景広葉樹 |
-   | 08 | mat_distant_mountain_near   | 1024x1024 | generateCliffRockTexture       | cliff_rock_1024            | 0.94 / 0.00 / 0.24             | 大気遠近外周連山・第1稜線（距離45〜54m） |
-   | 09 | mat_distant_mountain_far    | 1024x1024 | generateCliffRockTexture       | cliff_rock_1024            | 0.96 / 0.00 / 0.20             | 大気遠近外周連山・第2稜線（距離63〜77m） |
-   | 10 | mat_coastal_sand            | 1024x1024 | generateCoastalSandTexture     | coastal_sand_1024          | 0.86 / 0.00 / 0.35             | 海岸砂浜スロープ・傾斜海底・遠景島嶼の砂浜裾野リング |
-   | 11 | mat_farm_soil               | 1024x1024 | generateFurrowedSoilTexture    | furrowed_soil_1024         | 0.94→0.24 / 0.00 / 0.28→0.95   | 畑の盛り土ベッド・畝4本（降雨で黒土光沢へ動的遷移） |
-   | 12 | mat_pond_dry_bed            | 1024x1024 | generateFurrowedSoilTexture    | furrowed_soil_1024         | 0.92 / 0.00 / 0.28             | 乾いた池の底土 |
-   | 13 | mat_sports_track            | 1024x1024 | generateFurrowedSoilTexture    | furrowed_soil_1024         | 0.90→0.22 / 0.00 / 0.30→0.95   | 運動会楕円トラック（降雨でぬかるみ水膜光沢へ動的遷移） |
-   | 14 | mat_sea_water               | 1024x1024 | generateWaterRippleTexture     | water_caustics_1024        | 0.08 / 0.08 / 1.25             | 太陽鏡面反射と水深透過を持つ深いマリンブルー海面 |
-   | 15 | mat_sea_foam                | 1024x1024 | generateWaterRippleTexture     | water_caustics_1024        | 0.42 / 0.02 / 0.48             | 海岸線の2層砕け波フォーム帯・前景岩礁の波泡リング |
-   | 16 | mat_pond_water              | 1024x1024 | generateWaterRippleTexture     | water_caustics_1024        | 0.06 / 0.10 / 1.35             | 池の高反射上昇水面メッシュ |
-   | 17 | mat_puddle_water            | 1024x1024 | generateWaterRippleTexture     | water_caustics_1024        | 0.06 / 0.10 / 1.35             | 有機曲線形状の水たまり10個 |
-   | 18 | mat_raindrop_3d             | 1024x1024 | generateWaterRippleTexture     | water_caustics_1024        | 0.10 / 0.08 / 1.35             | 立体雨粒320粒・海面吸水ビーズ18粒・海上誘導リング3連 |
-   | 19 | mat_timber_dark             | 512x512   | generateWoodTimberTexture      | wood_timber_512            | 0.80 / 0.00 / 0.34             | 広葉樹・糸杉の根張り幹・二股枝・家屋の破風板・垂木・玄関・窓枠・物干し柱・万国旗支柱・提灯柱 |
-   | 20 | mat_timber_warm             | 512x512   | generateWoodTimberTexture      | wood_timber_512            | 0.80 / 0.00 / 0.34             | 風車塔・桟橋・木舟・納屋ウィング・雨戸・横桟付き木柵・万国旗麻縄・柳カゴ・観戦ベンチ・お祭り屋台 |
-   | 21 | mat_stone_path              | 512x512   | generateStoneMasonryTexture    | stone_masonry_512          | 0.82→0.28 / 0.02 / 0.40→0.92   | 石畳十字路・北段丘3段石階段・玄関踏み段・煙突（降雨で濡れ光沢変化） |
-   | 22 | mat_stone_rim               | 512x512   | generateStoneMasonryTexture    | stone_masonry_512          | 0.82 / 0.02 / 0.40             | 北段丘石垣・家屋基礎＆四隅クオイン・鬼瓦・池の石縁・割石B |
-   | 23 | mat_plaster_cream           | 512x512   | generatePlasterWallTexture     | plaster_wall_512           | 0.93 / 0.00 / 0.28             | 家屋3棟・ドーマー・八角小塔・灯台の完全マット砂漆喰壁 |
-   | 24 | mat_plaster_ochre           | 512x512   | generatePlasterWallTexture     | plaster_wall_512           | 0.93 / 0.00 / 0.28             | 東側家屋の黄土マット砂漆喰壁 |
-   | 25 | mat_roof_terracotta         | 512x512   | generateCeramicRoofTexture     | ceramic_tile_512           | 0.26 / 0.06 / 0.95             | 西家屋・納屋・玄関庇・風車・灯台・花鉢の赤釉薬陶器瓦 |
-   | 26 | mat_roof_cobalt             | 512x512   | generateCeramicRoofTexture     | ceramic_tile_512           | 0.26 / 0.06 / 0.95             | 北中央家屋・ドーマー・玄関庇の青釉薬陶器瓦 |
-   | 27 | mat_roof_moss               | 512x512   | generateCeramicRoofTexture     | ceramic_tile_512           | 0.26 / 0.06 / 0.95             | 東家屋・玄関庇の緑釉薬陶器瓦 |
-   | 28 | mat_roof_ochre              | 512x512   | generateCeramicRoofTexture     | ceramic_tile_512           | 0.26 / 0.06 / 0.95             | 南東家屋・八角小塔・玄関庇の黄土釉薬陶器瓦 |
-   | 29 | mat_cloth_white             | 512x512   | generateWovenFabricTexture     | woven_fabric_512           | 0.92 / 0.00 / 0.30             | 洗濯物12枚・白組カゴ・白線・湯気・旋回カモメ3羽＆前景海鳥 |
-   | 30 | mat_cloth_sky               | 512x512   | generateWovenFabricTexture     | woven_fabric_512           | 0.92 / 0.00 / 0.30             | 住民衣服・万国旗・東屋台屋根・運動会白組服・洗濯カゴ布 |
-   | 31 | mat_cloth_coral             | 512x512   | generateWovenFabricTexture     | woven_fabric_512           | 0.92 / 0.00 / 0.30             | 紅組カゴ・紅組服・洗濯ばさみ・西屋台屋根・扇風機ノーズ・前景花 |
-   | 32 | mat_cloth_gold              | 512x512   | generateWovenFabricTexture     | woven_fabric_512           | 0.92 / 0.00 / 0.30             | 万国旗・北屋台屋根・お祭り衣装・干し草ロール・海鳥くちばし |
-   | 33 | mat_cloth_sail              | 512x512   | generateWovenFabricTexture     | woven_fabric_512           | 0.90 / 0.00 / 0.30             | 風車4枚帆布・木舟の帆・東家屋サンシェードパーゴラ布 |
-   | 34 | mat_metal_iron              | 512x512   | generateBrushedMetalTexture    | brushed_metal_512          | 0.38 / 0.88 / 1.35             | 街灯4基の鍛鉄支柱＆傘・和紙提灯の黒漆上下口輪＆カテナリー吊り黒コード |
-   | 35 | mat_metal_copper            | 512x512   | generateBrushedMetalTexture    | brushed_metal_512          | 0.24 / 0.88 / 1.35             | 避雷針ロッド7基・風車ハブ・万国旗ポール擬宝珠・玄関ノブ・風見鶏 |
-   | 36 | mat_metal_chrome            | 512x512   | generateBrushedMetalTexture    | brushed_metal_512          | 0.14 / 0.88 / 1.35             | 巨大扇風機の支柱・二重保護ガード・4枚プロペラ羽根 |
-   | 37 | mat_metal_fan_body          | 512x512   | generateBrushedMetalTexture    | brushed_metal_512          | 0.26 / 0.84 / 1.35             | 巨大扇風機のベース台座・モーターハウジング |
-   | 38 | mat_lantern_glass           | 512x512   | generateBrushedMetalTexture    | brushed_metal_512          | 0.16 / 0.14 / 1.35             | 灯台ホヤ・街灯ガラス球・風車フィニアル・ドーマー窓・雷クラウン |
-   | 39 | mat_foliage_canopy          | 512x512   | generateLeafVenationTexture    | foliage_leaf_512           | 0.48 / 0.00 / 0.52             | 広葉樹20本の明暗3房樹冠・花果樹6本・5枚葉草束220株・花茎・双葉・前景低木 |
-   | 40 | mat_foliage_cypress         | 512x512   | generateLeafVenationTexture    | foliage_leaf_512           | 0.52 / 0.00 / 0.48             | 海岸糸杉10本の3段テーパー樹冠・遠景糸杉・前景海草 |
-   | 41 | mat_lily_pad                | 512x512   | generateLeafVenationTexture    | foliage_leaf_512           | 0.48 / 0.00 / 0.52             | 池に浮かぶ葉脈付き蓮の葉5枚 |
-   | 42 | mat_veg_cabbage             | 512x512   | generateLeafVenationTexture    | foliage_leaf_512           | 0.46 / 0.00 / 0.55             | 畑第4列の葉脈キャベツ4株 |
-   | 43 | mat_flower_petal            | 512x512   | generateLeafVenationTexture    | foliage_leaf_512           | 0.50 / 0.00 / 0.45             | 花畑72株の5色花弁ヘッド |
-   | 44 | mat_frog_green              | 512x512   | generateGlossySkinTexture      | glossy_organic_512         | 0.16 / 0.02 / 1.15             | 池に戻る立体カエル6匹の濡れ光沢表皮 |
-   | 45 | mat_frog_belly              | 512x512   | generateGlossySkinTexture      | glossy_organic_512         | 0.28 / 0.00 / 0.75             | カエル6匹の膨らむ鳴き袋 |
-   | 46 | mat_veg_tomato              | 512x512   | generateGlossySkinTexture      | glossy_organic_512         | 0.16 / 0.02 / 1.15             | 畑第1列のみずみずしい高光沢トマト4株 |
-   | 47 | mat_veg_carrot              | 512x512   | generateGlossySkinTexture      | glossy_organic_512         | 0.24 / 0.02 / 0.90             | 畑第2列のニンジン4株・花果樹6本の果実アクセント36粒 |
-   | 48 | mat_veg_pumpkin             | 512x512   | generateGlossySkinTexture      | glossy_organic_512         | 0.26 / 0.02 / 0.88             | 畑第3列のカボチャ4株 |
-   | 49 | mat_eye_dark                | 512x512   | generateGlossySkinTexture      | glossy_organic_512         | 0.14 / 0.05 / 1.25             | 雲・カエル・住民の濡れ艶の瞳・眉・口・窓奥暗がり |
-   | 50 | mat_festival_lantern        | 512x512   | generateWashiLanternTexture    | washi_lantern_512          | 0.72 / 0.00 / 0.35             | 黒竹横ひごリブ8本と和紙透過光を持つお祭り提灯22灯＋櫓提灯2灯 |
-   | 51 | mat_resident_skin           | 512x512   | generateOrganicVelvetTexture   | organic_velvet_512         | 0.74 / 0.00 / 0.34             | 窓の住民8人・運動会6人・お祭り踊り手6人の肌 |
-   | 52 | mat_cloud_cheek             | 512x512   | generateOrganicVelvetTexture   | organic_velvet_512         | 0.68 / 0.00 / 0.36             | 雲と住民のほっぺ・池の蓮の花・窓辺プランター花 |
-   | 53 | mat_rainbow_0_red           | 512x512   | generateOrganicVelvetTexture   | organic_velvet_512         | 0.32 / 0.04 / 0.65             | 立体虹アーチ第1層（赤） |
-   | 54 | mat_rainbow_1_orange        | 512x512   | generateOrganicVelvetTexture   | organic_velvet_512         | 0.32 / 0.04 / 0.65             | 立体虹アーチ第2層（橙） |
-   | 55 | mat_rainbow_2_yellow        | 512x512   | generateOrganicVelvetTexture   | organic_velvet_512         | 0.32 / 0.04 / 0.65             | 立体虹アーチ第3層（黄） |
-   | 56 | mat_rainbow_3_green         | 512x512   | generateOrganicVelvetTexture   | organic_velvet_512         | 0.32 / 0.04 / 0.65             | 立体虹アーチ第4層（緑） |
-   | 57 | mat_rainbow_4_cyan          | 512x512   | generateOrganicVelvetTexture   | organic_velvet_512         | 0.32 / 0.04 / 0.65             | 立体虹アーチ第5層（水） |
-   | 58 | mat_rainbow_5_blue          | 512x512   | generateOrganicVelvetTexture   | organic_velvet_512         | 0.32 / 0.04 / 0.65             | 立体虹アーチ第6層（青） |
-   | 59 | mat_rainbow_6_violet        | 512x512   | generateOrganicVelvetTexture   | organic_velvet_512         | 0.32 / 0.04 / 0.65             | 立体虹アーチ第7層（紫） |
+   1. 【目標不成立・空振り状態（自動吸水補正なし）】
+      - 具体的入力値: { actionType: 'rain', worldX: -1.4, worldZ: -3.9, durationSec: 0.6 } (前提: waterLevel = 0.03)
+      - 発火条件式: !isBlockedByGiantFan(state, wx, wz) && (lut.stageNumber === 0 || state.waterLevel < 0.08)
+      - 到達状態ID: 'STATE_EMPTY_CLOUD_MISS'
+      - 発生する構造変化: 自動吸水補正を一切行わず雨粒 InstancedMesh 放出数 0 のまま雲が空振り収縮
+        (emptyPuffTimer = 0.75) し、畑水分・池水位・住民窓スコアは不変のまま海上の吸水誘導リングが脈動する。
+
+   2. 【目標成立・2段階以上の状態伝播によるお祭り歓迎状態】
+      - 具体的入力値: { actionType: 'rain', worldX: -1.4, worldZ: -3.9, durationSec: 2.2 } →
+                      { actionType: 'rain', worldX: -1.1, worldZ: 4.5, durationSec: 2.2 } (waterLevel = 0.85)
+      - 発火条件式: blessingScore >= 1.0 && happyWindowCount >= 5 && angryWindowCount < 5 && !giantFanActive
+      - 到達状態ID: 'STATE_FESTIVAL_WELCOME'
+      - 発生する構造変化: [要素A] 畑水分・池水位上昇 → [要素B] 野菜16株成熟・花畑72株開花・池にカエル6匹帰還・
+        7色立体虹アーチ出現 → [要素C] 住民窓5か所以上が HAPPY 手振り状態へ遷移し、中央広場にお祭り屋台3棟・
+        和紙提灯16灯・輪踊り住民6体・紙吹雪48枚が出現する。
+
+   3. 【制約違反／過負荷破綻・町中央ロック状態（時間経過で自動解除されない）】
+      - 具体的入力値: { actionType: 'rain', worldX: 4.7, worldZ: -4.1, durationSec: 2.2 } →
+                      { actionType: 'rain', worldX: 4.9, worldZ: 4.6, durationSec: 2.2 } (waterLevel = 0.85)
+      - 発火条件式: mischiefScore >= 1.0 && angryWindowCount >= 5 && angryWindowCount > happyWindowCount
+      - 到達状態ID: 'STATE_GIANT_FAN_REPEL'
+      - 発生する構造変化: [要素A] 洗濯物湿潤・運動場ぬかるみ蓄積 → [要素B] 洗濯物12枚濡れ垂れ＆水滴落下・
+        運動会中断 → [要素C] 住民窓5か所以上が ANGRY 湯気顔へ遷移し、東端に巨大扇風機と強風リング5連が出現。
+        以後の町中央への移動・降雨入力 (x > -3.4) が風圧で海側へ強制押し返しロックされる。
+
+   4. 【安全保護偏向 vs 避雷針通電分岐】
+      - 具体的入力値A: { actionType: 'lightning', worldX: 2.5, worldZ: 3.0, targetX: 4.9, targetZ: 4.6, durationSec: 0.2 }
+        → 発火条件式: lut.canDrawLightning && checkProtectedLivingClearance(targetX, targetZ).violatedZone !== null
+        → 到達状態ID: 'STATE_LIGHTNING_SAFE_DEFLECTED'（人・動物保護域への落雷を禁止し上空偏向アークへ変換）
+      - 具体的入力値B: { actionType: 'lightning', worldX: -2.5, worldZ: -5.5, targetX: -4.1, targetZ: -7.1, durationSec: 0.2 }
+        → 発火条件式: lut.canDrawLightning && safety.violatedZone === null && nearestRod.dist <= nearestRod.target.attractRadius
+        → 到達状態ID: 'STATE_LIGHTNING_ROD_POWERED'（木製風車避雷針に通電し高速回転・洗濯物乾燥促進・フィニアル発光が発火）
    ============================================================================ */
